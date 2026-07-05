@@ -49,12 +49,8 @@ function main() {
     process.exit(1);
   }
 
-  const allowlistGcsUri = process.env.ALLOWLIST_GCS_URI || '';
-  if (!allowlistGcsUri) {
-    console.error('[bake-oauth] ALLOWLIST_GCS_URI is required for SSO release builds.');
-    console.error('  Example: ALLOWLIST_GCS_URI=gs://my-bucket/config/allowed-users.json');
-    process.exit(1);
-  }
+  const allowlistGcsUri = process.env.ALLOWLIST_GCS_URI
+    || 'gs://whatsapp-tool-config/gcs-allowed-users.json';
 
   const redirectUri   = `http://127.0.0.1:${PORT}/api/google/auth/callback`;
   const hostedDomain  = process.env.GOOGLE_HOSTED_DOMAIN || '';
