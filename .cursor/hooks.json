@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionEnd": [
+      {
+        "command": "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File .cursor/hooks/auto-build.ps1",
+        "timeout": 300
+      }
+    ]
+  }
+}

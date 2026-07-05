@@ -41,12 +41,24 @@ New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 Write-Step "Copying application files"
 $copyItems = @(
     "src", "public", "package.json", "package-lock.json",
-    "Start.bat", "Install.bat", "README-INSTALL.md"
+    "Start.bat", "Install.bat", "Install-AutoStart.bat", "Uninstall-AutoStart.bat",
+    "README-INSTALL.md"
 )
 foreach ($item in $copyItems) {
     $src = Join-Path $AppRoot $item
     if (-not (Test-Path $src)) { continue }
     Copy-Item -Path $src -Destination $OutDir -Recurse -Force
+}
+
+# SSO mode needs the vendor service account on each PC (hidden from customers in the UI).
+$saKeyName = "whatsapp-tools-498709-c7388e8176ac.json"
+$saKeySrc  = Join-Path $AppRoot $saKeyName
+if (Test-Path $saKeySrc) {
+    Copy-Item -Path $saKeySrc -Destination (Join-Path $OutDir $saKeyName) -Force
+    Write-Ok "Bundled service account key for SSO"
+}
+else {
+    Write-Warn "Service account key not found ($saKeyName) - Google sign-in will fail until you add it"
 }
 
 Get-ChildItem $OutDir -Recurse -Include "vendor-google-oauth.json", "oauth-spike.credentials.json" -ErrorAction SilentlyContinue |
