@@ -1,5 +1,6 @@
 const express = require('express');
 const http    = require('http');
+const fs      = require('fs');
 const { Server } = require('socket.io');
 const path    = require('path');
 const multer  = require('multer');
@@ -23,11 +24,54 @@ const io     = new Server(server, {
 
 const upload = multer({ storage: multer.memoryStorage() });
 
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const DOCS_DIR   = path.join(__dirname, '..', 'docs');
+
+function computeAssetVersion() {
+  const files = ['app.js', 'styles.css'].map((f) => path.join(PUBLIC_DIR, f));
+  let max = 0;
+  for (const file of files) {
+    try {
+      const mtime = fs.statSync(file).mtimeMs;
+      if (mtime > max) max = mtime;
+    } catch { /* ignore */ }
+  }
+  return String(Math.floor(max) || Date.now());
+}
+
+const ASSET_VERSION = computeAssetVersion();
+
+function setNoCacheHeaders(res) {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+}
+
+function serveIndexHtml(req, res) {
+  setNoCacheHeaders(res);
+  const raw = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+  const html = raw.replace(/__ASSET_VERSION__/g, ASSET_VERSION);
+  res.type('html').send(html);
+}
+
 let isSending = false;
 
 app.use(express.json());
-app.use(express.static(path.join(__dirname, '..', 'public')));
-app.use('/docs', express.static(path.join(__dirname, '..', 'docs')));
+
+app.get(['/', '/index.html'], serveIndexHtml);
+
+app.use(express.static(PUBLIC_DIR, {
+  index: false,
+  setHeaders(res, filePath) {
+    if (/\.(html?|js|css)$/i.test(filePath)) setNoCacheHeaders(res);
+  },
+}));
+
+app.use('/docs', express.static(DOCS_DIR, {
+  setHeaders(res, filePath) {
+    if (/\.(html?|js|css)$/i.test(filePath)) setNoCacheHeaders(res);
+  },
+}));
 
 const googleAuthRoutes = require('./google-auth/routes');
 googleAuthRoutes.mount(app);

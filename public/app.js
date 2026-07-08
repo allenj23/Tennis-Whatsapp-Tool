@@ -605,7 +605,7 @@ socket.on('wa:ready', ({ name, phone }) => {
   showWaState('ready');
   waConnectedName.textContent = `${name} (+${phone})`;
   updateLayoutMode();
-  if (allGroupCatalog.length > 0) refreshWaGroupsStatus();
+  maybeRefreshWaGroupsStatus();
 });
 
 socket.on('wa:auth_failure', (msg) => {
@@ -640,6 +640,7 @@ socket.on('contacts:loaded', ({ contacts, groups, groupCatalog }) => {
   applyContacts(contacts, groups, groupCatalog);
   renderGroupsList();
   renderWaGroupsSetupTable();
+  maybeRefreshWaGroupsStatus();
   updateLayoutMode();
 
   if (deliveryMode === 'wa_groups') {
@@ -705,6 +706,7 @@ excelFile.addEventListener('change', async (e) => {
     renderUploadSummary(data);
     renderGroupsList();
     renderWaGroupsSetupTable();
+    maybeRefreshWaGroupsStatus();
 
     if (data.contacts.length > 0) {
       updateLayoutMode();
@@ -1362,6 +1364,12 @@ async function openGroupAuditDialog(key) {
     renderWaGroupsSetupTable();
   } catch (err) {
     if (waAuditSubtitle) waAuditSubtitle.textContent = err.message || 'שגיאה';
+  }
+}
+
+function maybeRefreshWaGroupsStatus() {
+  if (_waReady && allGroupCatalog.length > 0) {
+    refreshWaGroupsStatus();
   }
 }
 
