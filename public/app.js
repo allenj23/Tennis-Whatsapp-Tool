@@ -153,6 +153,7 @@ const DAY_CHIP_DEFS = [
 
 const DAY_LABELS_HE = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
 const CD = window.CampaignDelivery;
+const WGS = window.WaGroupUiSync;
 
 // ── Generic helpers ───────────────────────────────────────────────────────────
 function showWaState(state) {
@@ -634,6 +635,12 @@ socket.on('wa:disconnected', (reason) => {
 
 // ── Contacts loaded (Excel upload response, page reload, or background sync) ──
 socket.on('contacts:loaded', ({ contacts, groups, groupCatalog }) => {
+  handleContactsLoaded({ contacts, groups, groupCatalog }).catch((err) => {
+    console.error('handleContactsLoaded:', err);
+  });
+});
+
+async function handleContactsLoaded({ contacts, groups, groupCatalog }) {
   // Preserve the current selection so we can reconcile after re-rendering.
   const previousSelection = new Set(selectedKeys);
   const previousGroupKeys = new Set(selectedGroupKeys);
@@ -643,9 +650,15 @@ socket.on('contacts:loaded', ({ contacts, groups, groupCatalog }) => {
   if (resolved.mode !== deliveryMode) {
     setDeliveryMode(resolved.mode, { clearSelection: true });
   }
+  waGroupStatusMap = WGS.pruneStatusMapForCatalog(waGroupStatusMap, allGroupCatalog);
+  if (WGS.shouldRefreshWaStatusBeforeRender({
+    waReady: _waReady,
+    catalogLength: allGroupCatalog.length,
+  })) {
+    await refreshWaGroupsStatus();
+  }
   renderGroupsList();
   renderWaGroupsSetupTable();
-  maybeRefreshWaGroupsStatus();
   updateLayoutMode();
   syncDeliveryModeUi();
 
@@ -684,7 +697,7 @@ socket.on('contacts:loaded', ({ contacts, groups, groupCatalog }) => {
       `<p class="warn-text">⚠ ${removedCount} previously selected enrollment(s) were removed ` +
       `from the sheet and have been deselected.</p>`;
   }
-});
+}
 
 // ── Excel upload ──────────────────────────────────────────────────────────────
 excelFile.addEventListener('change', async (e) => {
@@ -1191,8 +1204,7 @@ function getCatalogForSheetGroup(sheetGroup) {
 
 function getGroupMatchStatus(sheetGroup) {
   const entry = getCatalogForSheetGroup(sheetGroup);
-  if (!entry?.groupId) return null;
-  return waGroupStatusMap.get(entry.key)?.matchStatus || null;
+  return WGS.matchStatusForEntry(entry, waGroupStatusMap);
 }
 
 function isGroupCheckboxEnabled(group, groupHasSelectable) {
@@ -1419,7 +1431,7 @@ async function refreshWaGroupsStatus() {
       waGroupsSetupStatus.textContent = data.error || 'שגיאה';
       return;
     }
-    waGroupStatusMap = new Map((data.entries || []).map((e) => [e.key, e]));
+    waGroupStatusMap = WGS.buildStatusMap(data.entries || []);
     waGroupAuditMap.clear();
     const matched = [...waGroupStatusMap.values()].filter((e) => e.matchStatus === 'matched').length;
     waGroupsSetupStatus.textContent = `${data.waGroupCount || 0} קבוצות בוואטסאפ · ${matched} התאמות`;
@@ -1496,9 +1508,25 @@ function applyWaStatusBadgesInTree() {
   if (!groupsList) return;
   groupsList.querySelectorAll('.group-block').forEach((block) => {
     const group = block.dataset.group;
-    const badge = block.querySelector('.group-wa-status');
-    const st = getGroupMatchStatus(group);
-    if (!badge || !st) return;
+    const entry = WGS.catalogEntryForSheetGroup(allGroupCatalog, group);
+    const st = WGS.matchStatusForEntry(entry, waGroupStatusMap);
+    const label = block.querySelector('.group-label');
+    if (!label) return;
+
+    let badge = block.querySelector('.group-wa-status');
+    if (!entry?.groupId || !st) {
+      if (badge) badge.remove();
+      return;
+    }
+
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'group-wa-status match-badge';
+      const countBadge = label.querySelector('.group-badge');
+      if (countBadge) label.insertBefore(badge, countBadge);
+      else label.appendChild(badge);
+    }
+
     badge.className = `group-wa-status match-badge ${matchStatusClass(st)}`;
     badge.textContent = matchStatusLabel(st);
   });
@@ -1654,8 +1682,8 @@ function renderGroupsList() {
     const clients  = groupByClient(members);
     const groupId  = `group-${CSS.escape(group)}`;
     const catalogEntry = getCatalogForSheetGroup(group);
-    const matchSt = catalogEntry?.groupId ? (waGroupStatusMap.get(catalogEntry.key)?.matchStatus || null) : null;
-    const waBadge = catalogEntry?.groupId && matchSt
+    const matchSt = WGS.matchStatusForEntry(catalogEntry, waGroupStatusMap);
+    const waBadge = matchSt
       ? `<span class="group-wa-status match-badge ${matchStatusClass(matchSt)}">${esc(matchStatusLabel(matchSt))}</span>`
       : '';
 
@@ -1809,6 +1837,7 @@ function renderGroupsList() {
   applyDayFilter();
   applyDeliveryModeUi();
   if (deliveryMode === 'wa_groups') syncWaGroupCheckboxesFromSelection();
+  applyWaStatusBadgesInTree();
 }
 
 /** Sync the client-level checkbox indeterminate/checked state. */
