@@ -152,6 +152,7 @@ const DAY_CHIP_DEFS = [
 ];
 
 const DAY_LABELS_HE = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
+const CD = window.CampaignDelivery;
 
 // ── Generic helpers ───────────────────────────────────────────────────────────
 function showWaState(state) {
@@ -638,15 +639,20 @@ socket.on('contacts:loaded', ({ contacts, groups, groupCatalog }) => {
   const previousGroupKeys = new Set(selectedGroupKeys);
 
   applyContacts(contacts, groups, groupCatalog);
+  const resolved = CD.resolveDeliveryModeAfterCatalogChange(deliveryMode, allGroupCatalog);
+  if (resolved.mode !== deliveryMode) {
+    setDeliveryMode(resolved.mode, { clearSelection: true });
+  }
   renderGroupsList();
   renderWaGroupsSetupTable();
   maybeRefreshWaGroupsStatus();
   updateLayoutMode();
+  syncDeliveryModeUi();
 
   if (deliveryMode === 'wa_groups') {
-    previousGroupKeys.forEach((key) => {
-      if (allGroupCatalog.some((e) => e.key === key)) selectedGroupKeys.add(key);
-    });
+    selectedGroupKeys.clear();
+    const reconciled = CD.reconcileGroupKeys(previousGroupKeys, allGroupCatalog);
+    reconciled.forEach((key) => selectedGroupKeys.add(key));
     syncWaGroupCheckboxesFromSelection();
     updateSelectionUI();
     return;
@@ -707,6 +713,7 @@ excelFile.addEventListener('change', async (e) => {
     renderGroupsList();
     renderWaGroupsSetupTable();
     maybeRefreshWaGroupsStatus();
+    syncDeliveryModeUi();
 
     if (data.contacts.length > 0) {
       updateLayoutMode();
@@ -1189,8 +1196,33 @@ function getGroupMatchStatus(sheetGroup) {
 }
 
 function isGroupCheckboxEnabled(group, groupHasSelectable) {
-  if (deliveryMode === 'individuals') return groupHasSelectable;
-  return getGroupMatchStatus(group) === 'matched';
+  return CD.isGroupCheckboxEnabledForMode(deliveryMode, getGroupMatchStatus(group), groupHasSelectable);
+}
+
+function setDeliveryMode(mode, { clearSelection = false, rerender = false } = {}) {
+  deliveryMode = CD.normalizeDeliveryMode(mode);
+  syncDeliveryModeRadios();
+  if (clearSelection) {
+    selectedKeys.clear();
+    selectedGroupKeys.clear();
+  }
+  if (rerender) {
+    renderGroupsList();
+    updateSelectionUI();
+  }
+}
+
+function syncDeliveryModeRadios() {
+  const target = CD.radioValueForMode(deliveryMode);
+  deliveryModeRadios.forEach((radio) => {
+    radio.checked = radio.value === target;
+  });
+}
+
+function syncDeliveryModeUi() {
+  syncDeliveryModeRadios();
+  applyDeliveryModeUi();
+  if (deliveryMode === 'wa_groups') syncWaGroupCheckboxesFromSelection();
 }
 
 function auditBadgeClass(report) {
@@ -1393,7 +1425,7 @@ async function refreshWaGroupsStatus() {
     waGroupsSetupStatus.textContent = `${data.waGroupCount || 0} קבוצות בוואטסאפ · ${matched} התאמות`;
     renderWaGroupsSetupTable();
     applyWaStatusBadgesInTree();
-    applyDeliveryModeUi();
+    syncDeliveryModeUi();
   } catch {
     waGroupsSetupStatus.textContent = 'לא ניתן לטעון';
   }
@@ -1532,13 +1564,22 @@ if (waGroupAuditDialog) {
 deliveryModeRadios.forEach((radio) => {
   radio.addEventListener('change', () => {
     if (!radio.checked) return;
-    deliveryMode = radio.value;
-    selectedKeys.clear();
-    selectedGroupKeys.clear();
-    renderGroupsList();
-    updateSelectionUI();
+    setDeliveryMode(radio.value, { clearSelection: true, rerender: true });
   });
 });
+
+if (groupsList) {
+  // Delegated handler for individual phone checkbox changes (attach once).
+  groupsList.addEventListener('change', (e) => {
+    if (deliveryMode === 'wa_groups') return;
+    if (!e.target.classList.contains('contact-checkbox')) return;
+    const cb = e.target;
+    cb.checked ? selectedKeys.add(cb.dataset.selkey) : selectedKeys.delete(cb.dataset.selkey);
+    if (cb.dataset.clientid) syncClientCheckbox(cb.dataset.clientid, cb.dataset.group);
+    syncGroupCheckbox(cb.dataset.group);
+    updateSelectionUI();
+  });
+}
 
 // ── Recipient selection (3-tier: group → client → phone) ─────────────────────
 
@@ -1762,17 +1803,6 @@ function renderGroupsList() {
       });
       updateSelectionUI();
     });
-  });
-
-  // Delegated handler for individual phone checkbox changes (individuals mode only)
-  groupsList.addEventListener('change', (e) => {
-    if (deliveryMode === 'wa_groups') return;
-    if (!e.target.classList.contains('contact-checkbox')) return;
-    const cb = e.target;
-    cb.checked ? selectedKeys.add(cb.dataset.selkey) : selectedKeys.delete(cb.dataset.selkey);
-    if (cb.dataset.clientid) syncClientCheckbox(cb.dataset.clientid, cb.dataset.group);
-    syncGroupCheckbox(cb.dataset.group);
-    updateSelectionUI();
   });
 
   updateDayFilterUi();

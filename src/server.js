@@ -60,6 +60,11 @@ app.use(express.json());
 
 app.get(['/', '/index.html'], serveIndexHtml);
 
+app.get('/campaignDelivery.js', (req, res) => {
+  setNoCacheHeaders(res);
+  res.sendFile(path.join(__dirname, 'campaignDelivery.js'));
+});
+
 app.use(express.static(PUBLIC_DIR, {
   index: false,
   setHeaders(res, filePath) {
