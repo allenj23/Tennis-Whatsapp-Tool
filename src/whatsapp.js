@@ -4,14 +4,16 @@ const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcode = require('qrcode');
 
 const SESSION_DIR = path.join(process.cwd(), '.wwebjs_auth', 'session');
-const INIT_TIMEOUT_MS = 90_000;
+const QR_INIT_TIMEOUT_MS = 90_000;
+const SESSION_READY_TIMEOUT_MS = 60_000;
 
 let client = null;
 let clientGeneration = 0;
 let currentState = 'disconnected'; // disconnected | authenticating | ready
 let currentInfo = null;            // { name, phone } when ready
 let lastQrDataUrl = null;
-let initTimer = null;
+let initTimer = null;              // waiting for first QR/auth progress
+let sessionReadyTimer = null;      // waiting for ready after authenticated
 let restartTimer = null;
 let _io = null;
 
@@ -27,6 +29,13 @@ function _clearInitTimer() {
   if (initTimer) {
     clearTimeout(initTimer);
     initTimer = null;
+  }
+}
+
+function _clearSessionReadyTimer() {
+  if (sessionReadyTimer) {
+    clearTimeout(sessionReadyTimer);
+    sessionReadyTimer = null;
   }
 }
 
@@ -71,6 +80,7 @@ function _attachHandlers(c, io, generation) {
     currentState = 'authenticating';
     lastQrDataUrl = null;
     _clearInitTimer();
+    _startSessionReadyTimer(io, generation);
     io.emit('wa:authenticated');
     console.log('WhatsApp authenticated, loading session...');
   });
@@ -80,6 +90,7 @@ function _attachHandlers(c, io, generation) {
     currentState = 'ready';
     lastQrDataUrl = null;
     _clearInitTimer();
+    _clearSessionReadyTimer();
     currentInfo = {
       name: c.info.pushname,
       phone: c.info.wid.user,
@@ -94,6 +105,7 @@ function _attachHandlers(c, io, generation) {
     currentInfo = null;
     lastQrDataUrl = null;
     _clearInitTimer();
+    _clearSessionReadyTimer();
     io.emit('wa:auth_failure', msg);
     console.error('WhatsApp auth failure:', msg);
   });
@@ -104,6 +116,7 @@ function _attachHandlers(c, io, generation) {
     currentInfo = null;
     lastQrDataUrl = null;
     _clearInitTimer();
+    _clearSessionReadyTimer();
     io.emit('wa:disconnected', reason);
     console.log('WhatsApp disconnected:', reason);
 
@@ -131,7 +144,18 @@ function _startInitTimer(io, generation) {
     if (currentState !== 'disconnected') return;
     console.error('[whatsapp] Timed out waiting for QR code');
     io.emit('wa:auth_failure', 'WhatsApp did not respond. Try closing the app, wait a few seconds, and start again.');
-  }, INIT_TIMEOUT_MS);
+  }, QR_INIT_TIMEOUT_MS);
+}
+
+function _startSessionReadyTimer(io, generation) {
+  _clearSessionReadyTimer();
+  sessionReadyTimer = setTimeout(async () => {
+    if (generation !== clientGeneration) return;
+    if (currentState !== 'authenticating') return;
+    console.error('[whatsapp] Timed out waiting for ready after authenticated');
+    io.emit('wa:auth_failure', 'WhatsApp session is taking too long to load. Restarting client...');
+    await recover(io);
+  }, SESSION_READY_TIMEOUT_MS);
 }
 
 function _startClient(io, isRetry = false) {
@@ -139,6 +163,7 @@ function _startClient(io, isRetry = false) {
   currentState = 'disconnected';
   currentInfo = null;
   lastQrDataUrl = null;
+  _clearSessionReadyTimer();
 
   client = new Client({
     authStrategy: new LocalAuth({ rmMaxRetries: 15 }),
@@ -204,6 +229,7 @@ async function recover(io) {
   currentInfo = null;
   lastQrDataUrl = null;
   _clearInitTimer();
+  _clearSessionReadyTimer();
 
   await _stopClient(active);
   await _clearSessionDir();
@@ -219,6 +245,7 @@ async function disconnect(io) {
   currentInfo = null;
   lastQrDataUrl = null;
   _clearInitTimer();
+  _clearSessionReadyTimer();
 
   await _stopClient(active);
   await _clearSessionDir();
