@@ -1376,3 +1376,85 @@ input[type="file"] {
   font-size: 12px;
   padding: 2px 6px;
 }
+
+/* WhatsApp groups setup — additive only */
+.wa-groups-setup {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  background: #fafafa;
+  font-size: 14px;
+}
+
+.wa-groups-setup__hint { margin: 8px 0; }
+
+.wa-groups-setup__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.wa-groups-setup-table {
+  max-height: 180px;
+  overflow: auto;
+}
+
+.wa-groups-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.wa-groups-table th,
+.wa-groups-table td {
+  padding: 6px 8px;
+  text-align: right;
+  border-bottom: 1px solid #eee;
+}
+
+.match-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.match-badge--matched { background: #d1fae5; color: #065f46; }
+.match-badge--missing { background: #fee2e2; color: #991b1b; }
+.match-badge--ambiguous { background: #fef3c7; color: #92400e; }
+
+/* Group send mode — disable child levels in existing tree */
+.recipients--group-mode .client-checkbox,
+.recipients--group-mode .contact-checkbox {
+  pointer-events: none;
+  opacity: 0.45;
+}
+
+.recipients--group-mode .client-header,
+.recipients--group-mode .contact-row--phone {
+  pointer-events: none;
+}
+
+.delivery-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 0 0 8px;
+  font-size: 14px;
+}
+
+.delivery-mode__option {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.group-wa-status {
+  font-size: 11px;
+  font-weight: 600;
+  margin-inline-start: 4px;
+}

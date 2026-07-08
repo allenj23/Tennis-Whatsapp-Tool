@@ -71,10 +71,15 @@ const syncSummary     = document.getElementById('sync-summary');
 const excelFile       = document.getElementById('excel-file');
 const uploadSummary   = document.getElementById('upload-summary');
 
-const stepRecipients   = document.getElementById('step-recipients');
-const groupsList       = document.getElementById('groups-list');
-const selectedCount    = document.getElementById('selected-count');
-const btnSelectAll     = document.getElementById('btn-select-all');
+const stepRecipients        = document.getElementById('step-recipients');
+const groupsList            = document.getElementById('groups-list');
+const selectedCount         = document.getElementById('selected-count');
+const waGroupsSetup         = document.getElementById('wa-groups-setup');
+const waGroupsSetupTable    = document.getElementById('wa-groups-setup-table');
+const waGroupsSetupStatus   = document.getElementById('wa-groups-setup-status');
+const btnWaGroupsRefresh    = document.getElementById('btn-wa-groups-refresh');
+const deliveryModeRadios    = document.querySelectorAll('input[name="delivery-mode"]');
+const btnSelectAll          = document.getElementById('btn-select-all');
 const btnClearAll      = document.getElementById('btn-clear-all');
 const dayFilter        = document.getElementById('day-filter');
 const dayFilterChips   = document.getElementById('day-filter-chips');
@@ -105,6 +110,10 @@ const btnRetryFailed       = document.getElementById('btn-retry-failed');
 // ── App state ─────────────────────────────────────────────────────────────────
 let allContacts       = [];
 let allGroups         = [];
+let allGroupCatalog   = [];
+let waGroupStatusMap  = new Map();
+let deliveryMode      = 'individuals';
+let selectedGroupKeys = new Set();
 let selectedKeys      = new Set();
 let failedChatIds     = [];
 let _googleOAuthMode    = false;
@@ -583,6 +592,7 @@ socket.on('wa:ready', ({ name, phone }) => {
   showWaState('ready');
   waConnectedName.textContent = `${name} (+${phone})`;
   updateLayoutMode();
+  if (allGroupCatalog.length > 0) refreshWaGroupsStatus();
 });
 
 socket.on('wa:auth_failure', (msg) => {
@@ -609,13 +619,24 @@ socket.on('wa:disconnected', (reason) => {
 });
 
 // ── Contacts loaded (Excel upload response, page reload, or background sync) ──
-socket.on('contacts:loaded', ({ contacts, groups }) => {
+socket.on('contacts:loaded', ({ contacts, groups, groupCatalog }) => {
   // Preserve the current selection so we can reconcile after re-rendering.
   const previousSelection = new Set(selectedKeys);
+  const previousGroupKeys = new Set(selectedGroupKeys);
 
-  applyContacts(contacts, groups);
+  applyContacts(contacts, groups, groupCatalog);
   renderGroupsList();
+  renderWaGroupsSetupTable();
   updateLayoutMode();
+
+  if (deliveryMode === 'wa_groups') {
+    previousGroupKeys.forEach((key) => {
+      if (allGroupCatalog.some((e) => e.key === key)) selectedGroupKeys.add(key);
+    });
+    syncWaGroupCheckboxesFromSelection();
+    updateSelectionUI();
+    return;
+  }
 
   if (previousSelection.size === 0) return;
 
@@ -667,9 +688,10 @@ excelFile.addEventListener('change', async (e) => {
       return;
     }
 
-    applyContacts(data.contacts, data.groups);
+    applyContacts(data.contacts, data.groups, data.groupCatalog);
     renderUploadSummary(data);
     renderGroupsList();
+    renderWaGroupsSetupTable();
 
     if (data.contacts.length > 0) {
       updateLayoutMode();
@@ -681,9 +703,13 @@ excelFile.addEventListener('change', async (e) => {
   }
 });
 
-function applyContacts(contacts, groups) {
-  allContacts = contacts;
-  allGroups   = groups;
+function applyContacts(contacts, groups, groupCatalog = []) {
+  allContacts     = contacts;
+  allGroups       = groups;
+  allGroupCatalog = groupCatalog || [];
+  if (waGroupsSetup) {
+    waGroupsSetup.classList.toggle('hidden', allGroupCatalog.length === 0);
+  }
   updateDayFilterUi();
 }
 
@@ -1121,6 +1147,169 @@ function setSyncStatus(status, message, syncedAt, total, skipped, sheetTitle) {
   }
 }
 
+// ── WhatsApp groups (setup panel + group send mode) ───────────────────────────
+
+function matchStatusLabel(status) {
+  if (status === 'matched') return 'נמצא';
+  if (status === 'missing') return 'חסר';
+  if (status === 'ambiguous') return 'כפול';
+  return '';
+}
+
+function matchStatusClass(status) {
+  if (status === 'matched') return 'match-badge--matched';
+  if (status === 'missing') return 'match-badge--missing';
+  if (status === 'ambiguous') return 'match-badge--ambiguous';
+  return '';
+}
+
+function getCatalogForSheetGroup(sheetGroup) {
+  return allGroupCatalog.find((e) => e.sheetGroup === sheetGroup);
+}
+
+function getGroupMatchStatus(sheetGroup) {
+  const entry = getCatalogForSheetGroup(sheetGroup);
+  if (!entry?.groupId) return null;
+  return waGroupStatusMap.get(entry.key)?.matchStatus || null;
+}
+
+function isGroupCheckboxEnabled(group, groupHasSelectable) {
+  if (deliveryMode === 'individuals') return groupHasSelectable;
+  return getGroupMatchStatus(group) === 'matched';
+}
+
+async function refreshWaGroupsStatus() {
+  if (!waGroupsSetupStatus) return;
+  if (!_waReady) {
+    waGroupsSetupStatus.textContent = 'חברו את וואטסאפ כדי לבדוק קבוצות.';
+    return;
+  }
+  waGroupsSetupStatus.textContent = 'טוען…';
+  try {
+    const res  = await fetch('/api/wa-groups/status');
+    const data = await res.json();
+    if (!res.ok) {
+      waGroupsSetupStatus.textContent = data.error || 'שגיאה';
+      return;
+    }
+    waGroupStatusMap = new Map((data.entries || []).map((e) => [e.key, e]));
+    const matched = [...waGroupStatusMap.values()].filter((e) => e.matchStatus === 'matched').length;
+    waGroupsSetupStatus.textContent = `${data.waGroupCount || 0} קבוצות בוואטסאפ · ${matched} התאמות`;
+    renderWaGroupsSetupTable();
+    applyWaStatusBadgesInTree();
+    applyDeliveryModeUi();
+  } catch {
+    waGroupsSetupStatus.textContent = 'לא ניתן לטעון';
+  }
+}
+
+function renderWaGroupsSetupTable() {
+  if (!waGroupsSetupTable) return;
+  if (allGroupCatalog.length === 0) {
+    waGroupsSetupTable.innerHTML = '';
+    return;
+  }
+
+  const table = document.createElement('table');
+  table.className = 'wa-groups-table';
+  table.innerHTML = `
+    <thead><tr>
+      <th>שם בגיליון</th><th>שם מומלץ</th><th>ילדים</th><th>סטטוס</th>
+    </tr></thead>`;
+  const tbody = document.createElement('tbody');
+
+  allGroupCatalog.forEach((entry) => {
+    if (!entry.groupId) return;
+    const st = waGroupStatusMap.get(entry.key)?.matchStatus || 'unknown';
+    const tr = document.createElement('tr');
+    const tdName = document.createElement('td');
+    tdName.textContent = entry.sheetGroup;
+    const tdSuggested = document.createElement('td');
+    const code = document.createElement('code');
+    code.textContent = entry.suggestedWaName;
+    tdSuggested.appendChild(code);
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'row-action';
+    copyBtn.textContent = 'העתק';
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(entry.suggestedWaName);
+        copyBtn.textContent = 'הועתק';
+        setTimeout(() => { copyBtn.textContent = 'העתק'; }, 1200);
+      } catch { /* ignore */ }
+    });
+    tdSuggested.appendChild(copyBtn);
+    const tdCount = document.createElement('td');
+    tdCount.textContent = String(entry.memberCount);
+    const tdStatus = document.createElement('td');
+    const badge = document.createElement('span');
+    badge.className = `match-badge ${matchStatusClass(st)}`;
+    badge.textContent = matchStatusLabel(st) || '—';
+    tdStatus.appendChild(badge);
+    tr.append(tdName, tdSuggested, tdCount, tdStatus);
+    tbody.appendChild(tr);
+  });
+
+  table.appendChild(tbody);
+  waGroupsSetupTable.innerHTML = '';
+  waGroupsSetupTable.appendChild(table);
+}
+
+function applyWaStatusBadgesInTree() {
+  if (!groupsList) return;
+  groupsList.querySelectorAll('.group-block').forEach((block) => {
+    const group = block.dataset.group;
+    const badge = block.querySelector('.group-wa-status');
+    const st = getGroupMatchStatus(group);
+    if (!badge || !st) return;
+    badge.className = `group-wa-status match-badge ${matchStatusClass(st)}`;
+    badge.textContent = matchStatusLabel(st);
+  });
+}
+
+function applyDeliveryModeUi() {
+  if (!groupsList) return;
+  groupsList.classList.toggle('recipients--group-mode', deliveryMode === 'wa_groups');
+
+  groupsList.querySelectorAll('.group-checkbox').forEach((cb) => {
+    const group = cb.dataset.group;
+    const members = allContacts.filter((c) => c.group === group);
+    const groupHasSelectable = members.some(isSelectableContact);
+    cb.disabled = !isGroupCheckboxEnabled(group, groupHasSelectable);
+    if (deliveryMode === 'wa_groups' && cb.disabled) cb.checked = false;
+  });
+
+  groupsList.querySelectorAll('.client-checkbox, .contact-checkbox').forEach((cb) => {
+    if (deliveryMode === 'wa_groups') {
+      cb.disabled = true;
+      cb.checked = false;
+    }
+  });
+}
+
+function syncWaGroupCheckboxesFromSelection() {
+  groupsList.querySelectorAll('.group-checkbox').forEach((cb) => {
+    const entry = getCatalogForSheetGroup(cb.dataset.group);
+    cb.checked = !!(entry && selectedGroupKeys.has(entry.key));
+  });
+}
+
+if (btnWaGroupsRefresh) {
+  btnWaGroupsRefresh.addEventListener('click', () => refreshWaGroupsStatus());
+}
+
+deliveryModeRadios.forEach((radio) => {
+  radio.addEventListener('change', () => {
+    if (!radio.checked) return;
+    deliveryMode = radio.value;
+    selectedKeys.clear();
+    selectedGroupKeys.clear();
+    renderGroupsList();
+    updateSelectionUI();
+  });
+});
+
 // ── Recipient selection (3-tier: group → client → phone) ─────────────────────
 
 function selectionKey(clientId, chatId) {
@@ -1157,6 +1346,10 @@ function getDedupedChatIds() {
 }
 
 function formatSelectionCounts() {
+  if (deliveryMode === 'wa_groups') {
+    const n = selectedGroupKeys.size;
+    return n === 0 ? 'Nothing selected' : `קבוצות: ${n}`;
+  }
   const enrollments = getEnrollmentCount();
   if (enrollments === 0) return 'Nothing selected';
   const recipients = getUniqueRecipientCount();
@@ -1182,18 +1375,26 @@ function groupByClient(contacts) {
 
 function renderGroupsList() {
   selectedKeys.clear();
+  if (deliveryMode === 'individuals') selectedGroupKeys.clear();
   groupsList.innerHTML = '';
 
   allGroups.forEach((group) => {
     const members  = allContacts.filter((c) => c.group === group);
     const clients  = groupByClient(members);
     const groupId  = `group-${CSS.escape(group)}`;
+    const catalogEntry = getCatalogForSheetGroup(group);
+    const matchSt = catalogEntry?.groupId ? (waGroupStatusMap.get(catalogEntry.key)?.matchStatus || null) : null;
+    const waBadge = catalogEntry?.groupId && matchSt
+      ? `<span class="group-wa-status match-badge ${matchStatusClass(matchSt)}">${esc(matchStatusLabel(matchSt))}</span>`
+      : '';
 
     const groupHasSelectable = members.some(isSelectableContact);
+    const groupCbEnabled = isGroupCheckboxEnabled(group, groupHasSelectable);
 
     const block = document.createElement('div');
     block.className = 'group-block';
     block.dataset.group = group;
+    if (catalogEntry) block.dataset.catalogKey = catalogEntry.key;
 
     // ── Group header row ───────────────────────────────────────────────────
     const header = document.createElement('div');
@@ -1205,9 +1406,10 @@ function renderGroupsList() {
       <label class="group-label">
         <input type="checkbox" class="group-checkbox"
                data-group="${esc(group)}" id="${groupId}"
-               ${groupHasSelectable ? '' : 'disabled'} />
+               ${groupCbEnabled ? '' : 'disabled'} />
         <span class="group-name">${esc(group)}</span>
         ${daysLabel ? `<span class="group-days">${esc(daysLabel)}</span>` : ''}
+        ${waBadge}
         <span class="group-badge">${clients.length}</span>
       </label>
       <button class="btn-toggle" data-group="${esc(group)}" aria-expanded="false">Show</button>`;
@@ -1281,6 +1483,7 @@ function renderGroupsList() {
       });
 
       clientHeader.querySelector('.client-checkbox').addEventListener('change', (e) => {
+        if (deliveryMode === 'wa_groups') return;
         const checked = e.target.checked;
         phonesDiv.querySelectorAll('.contact-checkbox:not(:disabled)').forEach((cb) => {
           cb.checked = checked;
@@ -1304,12 +1507,24 @@ function renderGroupsList() {
       btn.textContent = expanded ? 'Show' : 'Hide';
     });
 
-    // Group checkbox cascades to all phone checkboxes in the group
+    // Group checkbox — individuals: cascade; wa_groups: catalog key only
     header.querySelector('.group-checkbox').addEventListener('change', (e) => {
       const checked = e.target.checked;
+      const sheetGroup = e.target.dataset.group;
+
+      if (deliveryMode === 'wa_groups') {
+        const entry = getCatalogForSheetGroup(sheetGroup);
+        if (!entry) return;
+        if (checked) selectedGroupKeys.add(entry.key);
+        else selectedGroupKeys.delete(entry.key);
+        updateSelectionUI();
+        return;
+      }
+
       contactsDiv.querySelectorAll('.contact-checkbox:not(:disabled)').forEach((cb) => {
         cb.checked = checked;
-        checked ? selectedKeys.add(cb.dataset.selkey) : selectedKeys.delete(cb.dataset.selkey);
+        if (checked) selectedKeys.add(cb.dataset.selkey);
+        else selectedKeys.delete(cb.dataset.selkey);
       });
       contactsDiv.querySelectorAll('.client-checkbox:not(:disabled)').forEach((cb) => {
         cb.checked       = checked;
@@ -1319,8 +1534,9 @@ function renderGroupsList() {
     });
   });
 
-  // Delegated handler for individual phone checkbox changes
+  // Delegated handler for individual phone checkbox changes (individuals mode only)
   groupsList.addEventListener('change', (e) => {
+    if (deliveryMode === 'wa_groups') return;
     if (!e.target.classList.contains('contact-checkbox')) return;
     const cb = e.target;
     cb.checked ? selectedKeys.add(cb.dataset.selkey) : selectedKeys.delete(cb.dataset.selkey);
@@ -1331,6 +1547,8 @@ function renderGroupsList() {
 
   updateDayFilterUi();
   applyDayFilter();
+  applyDeliveryModeUi();
+  if (deliveryMode === 'wa_groups') syncWaGroupCheckboxesFromSelection();
 }
 
 /** Sync the client-level checkbox indeterminate/checked state. */
@@ -1365,6 +1583,18 @@ function updateSelectionUI() {
 }
 
 btnSelectAll.addEventListener('click', () => {
+  if (deliveryMode === 'wa_groups') {
+    allGroups.forEach((group) => {
+      if (!groupPassesDayFilter(group)) return;
+      if (getGroupMatchStatus(group) !== 'matched') return;
+      const entry = getCatalogForSheetGroup(group);
+      if (entry) selectedGroupKeys.add(entry.key);
+    });
+    syncWaGroupCheckboxesFromSelection();
+    updateSelectionUI();
+    return;
+  }
+
   allContacts
     .filter((c) => isSelectableContact(c) && groupPassesDayFilter(c.group))
     .forEach((c) => selectedKeys.add(selectionKey(c.clientId, c.chatId)));
@@ -1382,6 +1612,7 @@ btnSelectAll.addEventListener('click', () => {
 
 btnClearAll.addEventListener('click', () => {
   selectedKeys.clear();
+  selectedGroupKeys.clear();
   groupsList.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
     cb.checked = false;
     cb.indeterminate = false;
@@ -1543,15 +1774,23 @@ loadTemplates();
 // ── Compose ───────────────────────────────────────────────────────────────────
 
 function updateComposeHeader() {
-  const enrollments = getEnrollmentCount();
-  const recipients  = getUniqueRecipientCount();
-  composeCount.textContent = enrollments === 0 ? '' : formatSelectionCounts();
-  btnSendCount.textContent = recipients;
+  if (deliveryMode === 'wa_groups') {
+    const n = selectedGroupKeys.size;
+    composeCount.textContent = n === 0 ? '' : `קבוצות: ${n}`;
+    btnSendCount.textContent = n;
+  } else {
+    const enrollments = getEnrollmentCount();
+    const recipients  = getUniqueRecipientCount();
+    composeCount.textContent = enrollments === 0 ? '' : formatSelectionCounts();
+    btnSendCount.textContent = recipients;
+  }
   validateSendButton();
 }
 
 function validateSendButton() {
-  const hasRecipients = getUniqueRecipientCount() > 0;
+  const hasRecipients = deliveryMode === 'wa_groups'
+    ? selectedGroupKeys.size > 0
+    : getUniqueRecipientCount() > 0;
   const hasContent    = messageText.value.trim().length > 0 || mediaFile.files.length > 0;
   btnSend.disabled    = !(hasRecipients && hasContent);
 }
@@ -1583,12 +1822,34 @@ mediaFile.addEventListener('change', () => {
 btnSend.addEventListener('click', async () => {
   if (btnSend.disabled) return;
 
-  const chatIds = getDedupedChatIds();
   const message = messageText.value.trim();
-
   const formData = new FormData();
   formData.append('message', message);
-  formData.append('chatIds', JSON.stringify(chatIds));
+
+  let statusIds = [];
+  const statusNames = new Map();
+
+  if (deliveryMode === 'wa_groups') {
+    formData.append('deliveryMode', 'wa_groups');
+    formData.append('groupKeys', JSON.stringify([...selectedGroupKeys]));
+    [...selectedGroupKeys].forEach((key) => {
+      const entry = allGroupCatalog.find((e) => e.key === key);
+      const status = waGroupStatusMap.get(key);
+      const chatId = status?.waChatId || key;
+      const name = status?.waName || entry?.suggestedWaName || entry?.sheetGroup || key;
+      statusIds.push(chatId);
+      statusNames.set(chatId, name);
+    });
+  } else {
+    const chatIds = getDedupedChatIds();
+    formData.append('chatIds', JSON.stringify(chatIds));
+    statusIds = chatIds;
+    chatIds.forEach((chatId) => {
+      const contact = allContacts.find((c) => c.chatId === chatId);
+      statusNames.set(chatId, contact ? contact.name : chatId);
+    });
+  }
+
   if (mediaFile.files[0]) formData.append('media', mediaFile.files[0]);
 
   btnSend.disabled = true;
@@ -1597,15 +1858,20 @@ btnSend.addEventListener('click', async () => {
   failedChatIds = [];
 
   unlockStep(stepStatus);
-  renderStatusShell(chatIds);
+  renderStatusShell(statusIds, statusNames);
   stepStatus.scrollIntoView({ behavior: 'smooth' });
 
   try {
     const res = await fetch('/api/send', { method: 'POST', body: formData });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      // esc() server error message before injecting into DOM (R2).
-      sendSummary.innerHTML = `<p class="error-text">${esc(data.error || 'Failed to start send.')}</p>`;
+      let errHtml = `<p class="error-text">${esc(data.error || 'Failed to start send.')}</p>`;
+      if (data.details?.length) {
+        errHtml += '<ul>' + data.details.map((d) =>
+          `<li>${esc(d.sheetGroup || d.suggestedWaName || d.key)}: ${esc(d.reason)}</li>`
+        ).join('') + '</ul>';
+      }
+      sendSummary.innerHTML = errHtml;
       btnSend.disabled = false;
     }
   } catch {
@@ -1616,7 +1882,7 @@ btnSend.addEventListener('click', async () => {
 
 // ── Status view ───────────────────────────────────────────────────────────────
 
-function renderStatusShell(chatIds) {
+function renderStatusShell(chatIds, nameMap = null) {
   sendSummary.innerHTML = '';
   sendProgressFill.style.width = '0%';
   sendProgressLabel.textContent = `0 / ${chatIds.length}`;
@@ -1625,7 +1891,7 @@ function renderStatusShell(chatIds) {
   sendProgress.innerHTML = '';
   chatIds.forEach((chatId) => {
     const contact = allContacts.find((c) => c.chatId === chatId);
-    const name    = contact ? contact.name : chatId;
+    const name    = (nameMap && nameMap.get(chatId)) || (contact ? contact.name : chatId);
     sendProgress.appendChild(makeStatusRow(chatId, name, 'pending'));
   });
 }

@@ -3,16 +3,19 @@ const { normalizePhone, toChatId } = require('./phone');
 const { parseTrainingDays } = require('./days');
 
 // In-memory store — replaced on each successful upload or sync
-let _contacts = [];
-let _groups = [];
+let _contacts     = [];
+let _groups       = [];
+let _groupCatalog = [];
 
 // ── Column alias configuration ────────────────────────────────────────────────
 // Extend these arrays to support additional header names without changing logic.
 // All values are lowercased; getField() lowercases sheet keys before comparing.
 
-const NAME_HEADERS  = ['name', 'שם הלקוח', 'שם הילד', 'שם'];
-const GROUP_HEADERS = ['group', 'שם קבוצה', 'שם הקבוצה'];
-const DAYS_HEADERS  = ['days', 'ימים', 'day', 'יום'];
+const NAME_HEADERS     = ['name', 'שם הלקוח', 'שם הילד', 'שם'];
+const GROUP_HEADERS    = ['group', 'שם קבוצה', 'שם הקבוצה'];
+const GROUP_ID_HEADERS = ['מזהה קבוצה', 'group id', 'groupid'];
+const COACH_HEADERS    = ['מאמן', 'coach'];
+const DAYS_HEADERS     = ['days', 'ימים', 'day', 'יום'];
 
 /**
  * Phone column definitions.
@@ -159,10 +162,14 @@ function buildContacts(rows) {
 
   const groups = [...new Set(contacts.map((c) => c.group))].sort();
 
-  _contacts = contacts;
-  _groups   = groups;
+  const { buildGroupCatalog } = require('./groupCatalog');
+  const groupCatalog = buildGroupCatalog(rows);
 
-  return { contacts, groups, skipped };
+  _contacts     = contacts;
+  _groups       = groups;
+  _groupCatalog = groupCatalog;
+
+  return { contacts, groups, skipped, groupCatalog };
 }
 
 // ── parseBuffer ───────────────────────────────────────────────────────────────
@@ -188,16 +195,18 @@ function parseBuffer(buffer) {
   return buildContacts(rows);
 }
 
-function getContacts() { return _contacts; }
-function getGroups()   { return _groups; }
+function getContacts()     { return _contacts; }
+function getGroups()       { return _groups; }
+function getGroupCatalog() { return _groupCatalog; }
 
 /**
  * Restore the in-memory store directly from a pre-built list.
  * Used by the disk cache on startup.
  */
-function setContacts(contacts, groups) {
-  _contacts = contacts;
-  _groups   = groups;
+function setContacts(contacts, groups, groupCatalog = []) {
+  _contacts     = contacts;
+  _groups       = groups;
+  _groupCatalog = groupCatalog;
 }
 
 module.exports = {
@@ -205,6 +214,13 @@ module.exports = {
   parseBuffer,
   getContacts,
   getGroups,
+  getGroupCatalog,
   setContacts,
+  getField,
   parseTrainingDays,
+  NAME_HEADERS,
+  GROUP_HEADERS,
+  GROUP_ID_HEADERS,
+  COACH_HEADERS,
+  DAYS_HEADERS,
 };

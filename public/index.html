@@ -118,7 +118,30 @@
             <h2>Recipients</h2>
             <span id="selected-count" class="selected-count">Nothing selected</span>
           </div>
+
+          <details id="wa-groups-setup" class="wa-groups-setup hidden">
+            <summary>הכנת קבוצות וואטסאפ</summary>
+            <p class="wa-groups-setup__hint status-text">
+              שנה שמות קבוצות בוואטסאפ לפי השם המומלץ (המזהה בתחילה). <a href="/docs/WHATSAPP-GROUPS-SETUP.html" target="_blank" rel="noopener">מדריך מלא</a>
+            </p>
+            <div class="wa-groups-setup__toolbar">
+              <button id="btn-wa-groups-refresh" class="btn btn--secondary btn--sm" type="button">רענון קבוצות</button>
+              <span id="wa-groups-setup-status" class="status-text"></span>
+            </div>
+            <div id="wa-groups-setup-table" class="wa-groups-setup-table"></div>
+          </details>
+
           <div class="recipients-toolbar">
+            <div class="delivery-mode" role="radiogroup" aria-label="מצב שליחה">
+              <label class="delivery-mode__option">
+                <input type="radio" name="delivery-mode" value="individuals" checked />
+                שליחה לאנשים בודדים
+              </label>
+              <label class="delivery-mode__option">
+                <input type="radio" name="delivery-mode" value="wa_groups" />
+                שליחה לקבוצות וואטסאפ
+              </label>
+            </div>
             <div id="day-filter" class="day-filter hidden">
               <span class="day-filter__label">ימים</span>
               <div id="day-filter-chips" class="day-filter__chips"></div>

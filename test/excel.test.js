@@ -289,6 +289,20 @@ describe('buildContacts — Hebrew column names', () => {
     assert.deepEqual(groups, ['ג׳וניורים', 'ותיקים']);
     assert.equal(contacts.filter((c) => c.group === 'ג׳וניורים').length, 2);
   });
+
+  test('buildContacts returns groupCatalog when id column present', () => {
+    const { groupCatalog } = buildContacts([{
+      'שם הילד':    'דנה',
+      'שם הקבוצה':  "רהב א' ד' 16:30",
+      'מזהה קבוצה': '100',
+      'מאמן':       'רהב',
+      'ימים':       'א,ד',
+      'טלפון שחקן': '0501111111',
+    }]);
+    assert.equal(groupCatalog.length, 1);
+    assert.equal(groupCatalog[0].groupId, '100');
+    assert.match(groupCatalog[0].suggestedWaName, /^100 /);
+  });
 });
 
 // ───────────────────────────────────────────────────────────────────────────

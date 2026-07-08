@@ -105,9 +105,10 @@ async function _runPoll() {
     _failureCount = 0;
 
     cache.save({
-      contacts:   result.contacts,
-      groups:     result.groups,
-      syncedAt:   status.syncedAt,
+      contacts:     result.contacts,
+      groups:       result.groups,
+      groupCatalog: result.groupCatalog,
+      syncedAt:     status.syncedAt,
       sheetTitle,
     });
 
@@ -153,7 +154,7 @@ function start(io) {
   // Restore from disk cache so contacts are available before the first poll.
   const cached = cache.load();
   if (cached) {
-    setContacts(cached.contacts, cached.groups);
+    setContacts(cached.contacts, cached.groups, cached.groupCatalog || []);
     _setStatus({
       status:     'ok',
       sheetTitle: cached.sheetTitle,

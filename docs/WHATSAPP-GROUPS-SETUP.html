@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>הכנת קבוצות וואטסאפ לשליחה</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+      color: #1a1a1a;
+      background: #f5f5f5;
+      direction: rtl;
+      text-align: right;
+    }
+
+    .page {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 32px 24px 48px;
+    }
+
+    h1 {
+      font-size: 1.75rem;
+      margin-bottom: 0.5rem;
+      color: #111;
+    }
+
+    .lead {
+      color: #555;
+      margin-bottom: 2rem;
+    }
+
+    h2 {
+      font-size: 1.2rem;
+      margin: 2rem 0 0.75rem;
+      color: #222;
+      border-bottom: 2px solid #25d366;
+      padding-bottom: 0.35rem;
+    }
+
+    p { margin-bottom: 0.85rem; }
+
+    ul, ol {
+      margin: 0 1.25rem 1rem 0;
+      padding: 0;
+    }
+
+    li { margin-bottom: 0.45rem; }
+
+    code, pre {
+      font-family: 'Cascadia Code', 'Consolas', monospace;
+      direction: ltr;
+      text-align: left;
+      unicode-bidi: embed;
+    }
+
+    pre {
+      background: #fff;
+      border: 1px solid #e0e0e0;
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin: 0.75rem 0 1rem;
+      overflow-x: auto;
+    }
+
+    strong { font-weight: 600; }
+
+    .back {
+      display: inline-block;
+      margin-bottom: 1.5rem;
+      color: #128c7e;
+      text-decoration: none;
+      font-size: 0.95rem;
+    }
+
+    .back:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <a class="back" href="/">← חזרה לאפליקציה</a>
+
+    <h1>הכנת קבוצות וואטסאפ לשליחה</h1>
+    <p class="lead">מדריך לסידור קבוצות ההורים בוואטסאפ כך שהאפליקציה תזהה אותן לשליחה לקבוצה.</p>
+
+    <h2>פורמט שם מומלץ</h2>
+    <pre>{מזהה קבוצה} {מאמן} {ימים} {שעה}</pre>
+    <p><strong>דוגמה:</strong> <code>100 רהב א׳ ד׳ 16:30</code></p>
+
+    <h2>מה חשוב באמת?</h2>
+    <ul>
+      <li><strong>המזהה</strong> (<code>מזהה קבוצה</code> מהגיליון) חייב להופיע בשם הקבוצה בוואטסאפ — עדיף בתחילת השם.</li>
+      <li>לא חייב להיות מושלם ברווחים או פסיקים — העיקר שהמזהה יהיה שם.</li>
+      <li>החשבון שסורק QR באפליקציה <strong>חייב להיות חבר בקבוצה</strong>.</li>
+    </ul>
+
+    <h2>צעדים ידניים</h2>
+    <ol>
+      <li>פתחו את האפליקציה → <strong>הכנת קבוצות וואטסאפ</strong> → העתיקו את השם המומלץ.</li>
+      <li>בוואטסאפ: שנה שם קבוצה (או צור קבוצה חדשה) והדבק את השם.</li>
+      <li>לחצו <strong>רענון קבוצות</strong> — סטטוס <strong>נמצא</strong> = מוכן לשליחה.</li>
+    </ol>
+
+    <h2>סידור קבוצות קיימות</h2>
+    <ul>
+      <li>קבוצה אחת לכל משבץ אימון (מזהה ייחודי).</li>
+      <li>קבוצות ישנות שלא בשימוש — ארכבו או צאו מהן.</li>
+      <li>סטטוס <strong>כפול</strong> = יש יותר מקבוצה אחת עם אותו מזהה — מחקו או שנו שם.</li>
+    </ul>
+
+    <h2>שליחה</h2>
+    <ol>
+      <li>בחרו <strong>שליחה לקבוצות וואטסאפ</strong> (לא לאנשים בודדים).</li>
+      <li>סמנו קבוצות ברמת <strong>שם הקבוצה</strong> בלבד (ילדים וטלפונים מנוטרלים).</li>
+      <li>שלחו הודעה.</li>
+    </ol>
+
+    <h2>מגבלות</h2>
+    <ul>
+      <li>שינוי שם בוואטסאפ שובר התאמה זמנית — רעננו ובדקו שוב.</li>
+      <li>שליחה דרך WhatsApp Web אינה API רשמי — הימנעו משליחה המונית מהירה.</li>
+    </ul>
+  </div>
+</body>
+</html>

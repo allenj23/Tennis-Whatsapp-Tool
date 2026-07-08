@@ -12,6 +12,7 @@ const sources    = require('./sources');
 const sync       = require('./sync');
 const templates  = require('./templates');
 const { sendCampaign, dedupeChatIds } = require('./sender');
+const waGroups = require('./waGroups');
 
 const app    = express();
 const server = http.createServer(app);
@@ -26,6 +27,7 @@ let isSending = false;
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'public')));
+app.use('/docs', express.static(path.join(__dirname, '..', 'docs')));
 
 const googleAuthRoutes = require('./google-auth/routes');
 googleAuthRoutes.mount(app);
@@ -60,7 +62,32 @@ app.post('/api/upload', upload.single('file'), (req, res) => {
 
 // ── Contacts state (for page reloads) ─────────────────────────────────────────
 app.get('/api/contacts', (req, res) => {
-  res.json({ contacts: excel.getContacts(), groups: excel.getGroups() });
+  res.json({
+    contacts:     excel.getContacts(),
+    groups:       excel.getGroups(),
+    groupCatalog: excel.getGroupCatalog(),
+  });
+});
+
+app.get('/api/group-catalog', (req, res) => {
+  res.json({ groupCatalog: excel.getGroupCatalog() });
+});
+
+app.get('/api/wa-groups/status', async (req, res) => {
+  const { state } = whatsapp.getStatus();
+  if (state !== 'ready') {
+    return res.status(400).json({ error: 'WhatsApp is not connected.' });
+  }
+
+  try {
+    const catalog = excel.getGroupCatalog();
+    const waGroupList = await waGroups.listWaGroups();
+    const entries = await waGroups.matchCatalogToWaGroups(catalog, waGroupList);
+    res.json({ entries, waGroupCount: waGroupList.length });
+  } catch (err) {
+    console.error('[wa-groups] status:', err.message);
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // ── Sources — CRUD ─────────────────────────────────────────────────────────────
@@ -205,6 +232,63 @@ app.post('/api/send', upload.single('media'), async (req, res) => {
     return res.status(400).json({ error: 'WhatsApp is not connected.' });
   }
 
+  const message = (req.body.message || '').trim();
+  if (!message && !req.file) {
+    return res.status(400).json({ error: 'Message or media is required.' });
+  }
+
+  const media = req.file
+    ? { buffer: req.file.buffer, mimetype: req.file.mimetype, filename: req.file.originalname }
+    : null;
+
+  const deliveryMode = req.body.deliveryMode === 'wa_groups' ? 'wa_groups' : 'individuals';
+
+  if (deliveryMode === 'wa_groups') {
+    let groupKeys;
+    try {
+      groupKeys = JSON.parse(req.body.groupKeys || '[]');
+    } catch {
+      return res.status(400).json({ error: 'Invalid group list.' });
+    }
+    if (!Array.isArray(groupKeys) || groupKeys.length === 0) {
+      return res.status(400).json({ error: 'No groups selected.' });
+    }
+
+    const { chatIds, names, errors } = await waGroups.resolveGroupKeys(
+      groupKeys,
+      excel.getGroupCatalog()
+    );
+    if (errors.length > 0) {
+      return res.status(400).json({
+        error:   'Some selected groups could not be matched to WhatsApp.',
+        details: errors,
+      });
+    }
+
+    const uniqueChatIds = dedupeChatIds(chatIds);
+    isSending = true;
+    res.json({ ok: true, total: uniqueChatIds.length, deliveryMode });
+
+    const nameMapContacts = names.map((name, i) => ({
+      name,
+      chatId: uniqueChatIds[i],
+    }));
+
+    try {
+      await sendCampaign({
+        chatIds:  uniqueChatIds,
+        message,
+        media,
+        io,
+        contacts: nameMapContacts,
+      });
+    } finally {
+      isSending = false;
+    }
+    return;
+  }
+
+  // ── individuals: unchanged path ─────────────────────────────────────────────
   let chatIds;
   try {
     chatIds = JSON.parse(req.body.chatIds || '[]');
@@ -212,18 +296,10 @@ app.post('/api/send', upload.single('media'), async (req, res) => {
     return res.status(400).json({ error: 'Invalid recipient list.' });
   }
 
-  const message = (req.body.message || '').trim();
-  if (!message && !req.file) {
-    return res.status(400).json({ error: 'Message or media is required.' });
-  }
   chatIds = dedupeChatIds(chatIds);
   if (chatIds.length === 0) {
     return res.status(400).json({ error: 'No recipients selected.' });
   }
-
-  const media = req.file
-    ? { buffer: req.file.buffer, mimetype: req.file.mimetype, filename: req.file.originalname }
-    : null;
 
   isSending = true;
   res.json({ ok: true, total: chatIds.length });
@@ -276,7 +352,11 @@ io.on('connection', async (socket) => {
 
   const contacts = excel.getContacts();
   if (contacts.length > 0) {
-    socket.emit('contacts:loaded', { contacts, groups: excel.getGroups() });
+    socket.emit('contacts:loaded', {
+      contacts,
+      groups:       excel.getGroups(),
+      groupCatalog: excel.getGroupCatalog(),
+    });
   }
 
   if (sources.isConfigured()) {
