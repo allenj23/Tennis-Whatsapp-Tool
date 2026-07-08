@@ -90,6 +90,40 @@ app.get('/api/wa-groups/status', async (req, res) => {
   }
 });
 
+app.get('/api/wa-groups/audit', async (req, res) => {
+  const { state, info } = whatsapp.getStatus();
+  if (state !== 'ready') {
+    return res.status(400).json({ error: 'WhatsApp is not connected.' });
+  }
+
+  const key = String(req.query.key || '').trim();
+  if (!key) {
+    return res.status(400).json({ error: 'Missing group key.' });
+  }
+
+  try {
+    const report = await waGroups.auditCatalogEntry(
+      key,
+      excel.getGroupCatalog(),
+      excel.getContacts(),
+      { selfPhone: info?.phone || null }
+    );
+    res.json(report);
+  } catch (err) {
+    if (err.code === 'ambiguous') {
+      return res.status(400).json({
+        error:   err.message,
+        matches: err.matches,
+      });
+    }
+    if (err.code === 'not_matched') {
+      return res.status(400).json({ error: err.message });
+    }
+    console.error('[wa-groups] audit:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ── Sources — CRUD ─────────────────────────────────────────────────────────────
 
 app.get('/api/sources', (req, res) => {

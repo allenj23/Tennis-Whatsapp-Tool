@@ -1,5 +1,6 @@
 const { getClient } = require('./whatsapp');
 const { matchWaGroup } = require('./groupNaming');
+const { participantPhoneFromId, auditGroupMembership } = require('./groupAudit');
 
 /**
  * Fetch all WhatsApp group chats from the connected client.
@@ -79,8 +80,68 @@ async function resolveGroupKeys(groupKeys, catalog, waGroups) {
   return { chatIds, names, errors };
 }
 
+/**
+ * Fetch normalized participants for a WhatsApp group chat.
+ */
+async function getGroupParticipants(chatId) {
+  const client = getClient();
+  if (!client) throw new Error('WhatsApp is not connected.');
+
+  const chat = await client.getChatById(chatId);
+  if (!chat || !chat.isGroup) {
+    throw new Error('Group chat not found or not accessible.');
+  }
+
+  return (chat.participants || []).map((p) => {
+    const id = p.id?._serialized || String(p.id ?? '');
+    return {
+      chatId:  id,
+      phone:   participantPhoneFromId(id),
+      isLid:   id.endsWith('@lid'),
+      isAdmin: !!p.isAdmin,
+    };
+  });
+}
+
+/**
+ * Audit sheet phones vs live group participants for one catalog entry.
+ */
+async function auditCatalogEntry(key, catalog, contacts, { selfPhone = null, waGroups = null } = {}) {
+  const entry = (catalog || []).find((e) => e.key === key);
+  if (!entry) throw new Error('Group not found in catalog.');
+
+  const groups = waGroups ?? await listWaGroups();
+  const match = matchWaGroup(entry, groups);
+
+  if (match.status === 'ambiguous') {
+    const err = new Error('Multiple WhatsApp groups match this id.');
+    err.code = 'ambiguous';
+    err.matches = match.matches;
+    throw err;
+  }
+  if (match.status !== 'matched') {
+    const err = new Error('No matched WhatsApp group for audit.');
+    err.code = 'not_matched';
+    throw err;
+  }
+
+  const participants = await getGroupParticipants(match.chatId);
+  return auditGroupMembership({
+    entry: {
+      ...entry,
+      waChatId: match.chatId,
+      waName:   match.waName,
+    },
+    contacts,
+    participants,
+    selfPhone,
+  });
+}
+
 module.exports = {
   listWaGroups,
   matchCatalogToWaGroups,
   resolveGroupKeys,
+  getGroupParticipants,
+  auditCatalogEntry,
 };

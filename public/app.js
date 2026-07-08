@@ -78,6 +78,17 @@ const waGroupsSetup         = document.getElementById('wa-groups-setup');
 const waGroupsSetupTable    = document.getElementById('wa-groups-setup-table');
 const waGroupsSetupStatus   = document.getElementById('wa-groups-setup-status');
 const btnWaGroupsRefresh    = document.getElementById('btn-wa-groups-refresh');
+const waGroupAuditDialog    = document.getElementById('wa-group-audit-dialog');
+const waAuditTitle          = document.getElementById('wa-audit-title');
+const waAuditSubtitle       = document.getElementById('wa-audit-subtitle');
+const waAuditSummary        = document.getElementById('wa-audit-summary');
+const waAuditEnrollments    = document.getElementById('wa-audit-enrollments');
+const waAuditMissing        = document.getElementById('wa-audit-missing');
+const waAuditExtras         = document.getElementById('wa-audit-extras');
+const waAuditUnidentified   = document.getElementById('wa-audit-unidentified');
+const btnWaAuditRefresh     = document.getElementById('wa-audit-refresh');
+const btnWaAuditDismiss     = document.getElementById('wa-audit-dismiss');
+const btnWaAuditClose       = document.getElementById('wa-audit-close');
 const deliveryModeRadios    = document.querySelectorAll('input[name="delivery-mode"]');
 const btnSelectAll          = document.getElementById('btn-select-all');
 const btnClearAll      = document.getElementById('btn-clear-all');
@@ -112,6 +123,8 @@ let allContacts       = [];
 let allGroups         = [];
 let allGroupCatalog   = [];
 let waGroupStatusMap  = new Map();
+let waGroupAuditMap   = new Map();
+let waAuditActiveKey  = null;
 let deliveryMode      = 'individuals';
 let selectedGroupKeys = new Set();
 let selectedKeys      = new Set();
@@ -1178,6 +1191,180 @@ function isGroupCheckboxEnabled(group, groupHasSelectable) {
   return getGroupMatchStatus(group) === 'matched';
 }
 
+function auditBadgeClass(report) {
+  if (!report) return 'audit-badge--idle';
+  const { present, expected, missing, extras } = report.summary;
+  if (expected > 0 && present === expected && missing === 0 && extras === 0) return 'audit-badge--ok';
+  if (missing > 0 || extras > 0) return 'audit-badge--bad';
+  return 'audit-badge--warn';
+}
+
+function auditBadgeLabel(report) {
+  if (!report) return 'בדוק';
+  const { present, expected } = report.summary;
+  if (expected === 0) return 'אין טלפונים';
+  return `${present}/${expected}`;
+}
+
+function auditSlotSymbol(status) {
+  if (status === 'present') return '✓';
+  if (status === 'missing') return '✗';
+  return '—';
+}
+
+function auditSlotClass(status) {
+  if (status === 'present') return 'audit-slot--present';
+  if (status === 'missing') return 'audit-slot--missing';
+  return 'audit-slot--no_phone';
+}
+
+function formatAuditPhone(phone) {
+  if (!phone) return '';
+  if (phone.startsWith('972') && phone.length >= 11) {
+    return `0${phone.slice(3)}`;
+  }
+  return phone;
+}
+
+function createAuditBadge(entry, report) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `match-badge audit-badge ${auditBadgeClass(report)}`;
+  btn.textContent = auditBadgeLabel(report);
+  btn.title = 'פירוט חברות בקבוצה';
+  btn.addEventListener('click', () => openGroupAuditDialog(entry.key));
+  return btn;
+}
+
+async function fetchGroupAudit(key, { force = false } = {}) {
+  if (!force && waGroupAuditMap.has(key)) return waGroupAuditMap.get(key);
+
+  const res = await fetch(`/api/wa-groups/audit?key=${encodeURIComponent(key)}`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'שגיאה בבדיקת חברות');
+
+  waGroupAuditMap.set(key, data);
+  return data;
+}
+
+function renderAuditDialogContent(report) {
+  if (!waAuditTitle || !report) return;
+
+  waAuditTitle.textContent = report.sheetGroup;
+  waAuditSubtitle.textContent = report.waName
+    ? `קבוצה בוואטסאפ: ${report.waName}`
+    : '';
+
+  const s = report.summary;
+  waAuditSummary.textContent =
+    `${s.present}/${s.expected} נמצאו · ${s.missing} חסרים` +
+    (s.extras ? ` · ${s.extras} זרים` : '') +
+    (s.unidentified ? ` · ${s.unidentified} לא מזוהים` : '');
+
+  if (waAuditEnrollments) {
+    waAuditEnrollments.innerHTML = '<h4>לפי משפחה</h4>';
+    const table = document.createElement('table');
+    table.className = 'wa-audit-table';
+    table.innerHTML = `
+      <thead><tr>
+        <th>שם</th><th>שחקן</th><th>אמא</th><th>אבא</th>
+      </tr></thead>`;
+    const tbody = document.createElement('tbody');
+
+    (report.enrollments || []).forEach((enrollment) => {
+      const tr = document.createElement('tr');
+      const tdName = document.createElement('td');
+      tdName.textContent = enrollment.client;
+      tr.appendChild(tdName);
+
+      ['שחקן', 'אמא', 'אבא'].forEach((role) => {
+        const slot = enrollment.slots.find((x) => x.role === role) || { status: 'no_phone' };
+        const td = document.createElement('td');
+        td.className = auditSlotClass(slot.status);
+        td.textContent = auditSlotSymbol(slot.status);
+        if (slot.phone) td.title = formatAuditPhone(slot.phone);
+        tr.appendChild(td);
+      });
+
+      tbody.appendChild(tr);
+    });
+
+    table.appendChild(tbody);
+    waAuditEnrollments.appendChild(table);
+  }
+
+  if (waAuditMissing) {
+    waAuditMissing.innerHTML = '';
+    if (report.missing?.length) {
+      waAuditMissing.innerHTML = '<h4>חסרים מהגיליון</h4>';
+      const ul = document.createElement('ul');
+      report.missing.forEach((m) => {
+        const li = document.createElement('li');
+        li.textContent = `${m.client} – ${m.role}: ${formatAuditPhone(m.phone)}`;
+        ul.appendChild(li);
+      });
+      waAuditMissing.appendChild(ul);
+    }
+  }
+
+  if (waAuditExtras) {
+    waAuditExtras.innerHTML = '';
+    if (report.extras?.length) {
+      waAuditExtras.innerHTML = '<h4>מספרים בקבוצה שלא בגיליון</h4>';
+      const ul = document.createElement('ul');
+      report.extras.forEach((x) => {
+        const li = document.createElement('li');
+        li.textContent = formatAuditPhone(x.phone);
+        ul.appendChild(li);
+      });
+      waAuditExtras.appendChild(ul);
+    }
+  }
+
+  if (waAuditUnidentified) {
+    waAuditUnidentified.innerHTML = '';
+    if (report.unidentified?.length) {
+      waAuditUnidentified.innerHTML = '<h4>משתתפים שלא ניתן לזהות (LID)</h4>';
+      const ul = document.createElement('ul');
+      report.unidentified.forEach((u) => {
+        const li = document.createElement('li');
+        li.textContent = u.hint || u.chatId;
+        ul.appendChild(li);
+      });
+      waAuditUnidentified.appendChild(ul);
+    }
+  }
+}
+
+async function openGroupAuditDialog(key) {
+  if (!waGroupAuditDialog) return;
+  waAuditActiveKey = key;
+
+  const entry = allGroupCatalog.find((e) => e.key === key);
+  if (waAuditTitle) waAuditTitle.textContent = entry?.sheetGroup || 'בדיקת חברות';
+  if (waAuditSubtitle) waAuditSubtitle.textContent = 'טוען…';
+  if (waAuditSummary) waAuditSummary.textContent = '';
+  [waAuditEnrollments, waAuditMissing, waAuditExtras, waAuditUnidentified].forEach((el) => {
+    if (el) el.innerHTML = '';
+  });
+
+  waGroupAuditDialog.showModal();
+
+  const cached = waGroupAuditMap.get(key);
+  if (cached) {
+    renderAuditDialogContent(cached);
+    return;
+  }
+
+  try {
+    const report = await fetchGroupAudit(key, { force: true });
+    renderAuditDialogContent(report);
+    renderWaGroupsSetupTable();
+  } catch (err) {
+    if (waAuditSubtitle) waAuditSubtitle.textContent = err.message || 'שגיאה';
+  }
+}
+
 async function refreshWaGroupsStatus() {
   if (!waGroupsSetupStatus) return;
   if (!_waReady) {
@@ -1193,6 +1380,7 @@ async function refreshWaGroupsStatus() {
       return;
     }
     waGroupStatusMap = new Map((data.entries || []).map((e) => [e.key, e]));
+    waGroupAuditMap.clear();
     const matched = [...waGroupStatusMap.values()].filter((e) => e.matchStatus === 'matched').length;
     waGroupsSetupStatus.textContent = `${data.waGroupCount || 0} קבוצות בוואטסאפ · ${matched} התאמות`;
     renderWaGroupsSetupTable();
@@ -1214,7 +1402,7 @@ function renderWaGroupsSetupTable() {
   table.className = 'wa-groups-table';
   table.innerHTML = `
     <thead><tr>
-      <th>שם בגיליון</th><th>שם מומלץ</th><th>ילדים</th><th>סטטוס</th>
+      <th>שם בגיליון</th><th>שם מומלץ</th><th>ילדים</th><th>סטטוס</th><th>חברות</th>
     </tr></thead>`;
   const tbody = document.createElement('tbody');
 
@@ -1247,7 +1435,15 @@ function renderWaGroupsSetupTable() {
     badge.className = `match-badge ${matchStatusClass(st)}`;
     badge.textContent = matchStatusLabel(st) || '—';
     tdStatus.appendChild(badge);
-    tr.append(tdName, tdSuggested, tdCount, tdStatus);
+
+    const tdAudit = document.createElement('td');
+    if (st === 'matched') {
+      tdAudit.appendChild(createAuditBadge(entry, waGroupAuditMap.get(entry.key)));
+    } else {
+      tdAudit.textContent = '—';
+    }
+
+    tr.append(tdName, tdSuggested, tdCount, tdStatus, tdAudit);
     tbody.appendChild(tr);
   });
 
@@ -1297,6 +1493,32 @@ function syncWaGroupCheckboxesFromSelection() {
 
 if (btnWaGroupsRefresh) {
   btnWaGroupsRefresh.addEventListener('click', () => refreshWaGroupsStatus());
+}
+
+function closeWaAuditDialog() {
+  if (waGroupAuditDialog?.open) waGroupAuditDialog.close();
+  waAuditActiveKey = null;
+}
+
+if (btnWaAuditDismiss) btnWaAuditDismiss.addEventListener('click', closeWaAuditDialog);
+if (btnWaAuditClose) btnWaAuditClose.addEventListener('click', closeWaAuditDialog);
+
+if (btnWaAuditRefresh) {
+  btnWaAuditRefresh.addEventListener('click', async () => {
+    if (!waAuditActiveKey) return;
+    if (waAuditSubtitle) waAuditSubtitle.textContent = 'טוען…';
+    try {
+      const report = await fetchGroupAudit(waAuditActiveKey, { force: true });
+      renderAuditDialogContent(report);
+      renderWaGroupsSetupTable();
+    } catch (err) {
+      if (waAuditSubtitle) waAuditSubtitle.textContent = err.message || 'שגיאה';
+    }
+  });
+}
+
+if (waGroupAuditDialog) {
+  waGroupAuditDialog.addEventListener('close', () => { waAuditActiveKey = null; });
 }
 
 deliveryModeRadios.forEach((radio) => {

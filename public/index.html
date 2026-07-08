@@ -205,6 +205,25 @@
     </div>
   </main>
 
+  <dialog id="wa-group-audit-dialog" class="wa-audit-dialog" dir="rtl">
+    <div class="wa-audit-dialog__inner">
+      <header class="wa-audit-dialog__header">
+        <h3 id="wa-audit-title" class="wa-audit-dialog__title"></h3>
+        <button id="wa-audit-close" class="row-action" type="button" aria-label="סגור">✕</button>
+      </header>
+      <p id="wa-audit-subtitle" class="wa-audit-dialog__subtitle status-text"></p>
+      <p id="wa-audit-summary" class="wa-audit-dialog__summary"></p>
+      <div id="wa-audit-enrollments" class="wa-audit-section"></div>
+      <div id="wa-audit-missing" class="wa-audit-section"></div>
+      <div id="wa-audit-extras" class="wa-audit-section"></div>
+      <div id="wa-audit-unidentified" class="wa-audit-section"></div>
+      <footer class="wa-audit-dialog__footer">
+        <button id="wa-audit-refresh" class="btn btn--secondary btn--sm" type="button">רענון בדיקה</button>
+        <button id="wa-audit-dismiss" class="btn btn--secondary btn--sm" type="button">סגור</button>
+      </footer>
+    </div>
+  </dialog>
+
   <script src="/socket.io/socket.io.js"></script>
   <script src="app.js"></script>
 </body>
