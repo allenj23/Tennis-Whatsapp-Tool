@@ -70,6 +70,11 @@ app.get('/waGroupUiSync.js', (req, res) => {
   res.sendFile(path.join(__dirname, 'waGroupUiSync.js'));
 });
 
+app.get('/recipientSelectionUi.js', (req, res) => {
+  setNoCacheHeaders(res);
+  res.sendFile(path.join(__dirname, 'recipientSelectionUi.js'));
+});
+
 app.use(express.static(PUBLIC_DIR, {
   index: false,
   setHeaders(res, filePath) {

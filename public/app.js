@@ -156,6 +156,18 @@ const DAY_CHIP_DEFS = [
 const DAY_LABELS_HE = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
 const CD = window.CampaignDelivery;
 const WGS = window.WaGroupUiSync;
+// Fallback if /recipientSelectionUi.js failed to load (old server / 404).
+const RSU = window.RecipientSelectionUi || {
+  triStateCheckbox(total, checked) {
+    const t = Number(total) || 0;
+    const c = Number(checked) || 0;
+    if (t <= 0) return { checked: false, indeterminate: false };
+    return { checked: c === t, indeterminate: c > 0 && c < t };
+  },
+  findByDataset(elements, datasetKey, value) {
+    return [...(elements || [])].find((el) => el?.dataset?.[datasetKey] === value) || null;
+  },
+};
 
 // ── Generic helpers ───────────────────────────────────────────────────────────
 const WA_BANNER_READY = 'מחובר לוואטסאפ — אפשר לשלוח';
@@ -297,7 +309,9 @@ function updateLayoutMode() {
     unlockStep(stepRecipients);
     unlockStep(stepCompose);
     loadTemplates();
-    updateComposeHeader();
+    // Keep recipients panel + send button counts in lockstep (do not update
+    // compose header alone — that left "שלח ל-0" while selected-count stayed stale).
+    updateSelectionUI();
   } else {
     lockStep(stepRecipients);
     lockStep(stepCompose);
@@ -739,10 +753,7 @@ socket.on('contacts:loaded', ({ contacts, groups, groupCatalog }) => {
 });
 
 async function handleContactsLoaded({ contacts, groups, groupCatalog }) {
-  // Preserve the current selection so we can reconcile after re-rendering.
-  const previousSelection = new Set(selectedKeys);
-  const previousGroupKeys = new Set(selectedGroupKeys);
-
+  // Sheet sync refreshes data only — keep compose draft and reconcile selection.
   applyContacts(contacts, groups, groupCatalog);
   const resolved = CD.resolveDeliveryModeAfterCatalogChange(deliveryMode, allGroupCatalog);
   if (resolved.mode !== deliveryMode) {
@@ -755,41 +766,32 @@ async function handleContactsLoaded({ contacts, groups, groupCatalog }) {
   })) {
     await refreshWaGroupsStatus();
   }
+
+  // Snapshot after any await so clicks during refresh are kept.
+  const previousSelection = new Set(selectedKeys);
+  const previousGroupKeys = new Set(selectedGroupKeys);
+
+  // Drop keys that disappeared from the sheet; keep everything else.
+  if (deliveryMode === 'wa_groups') {
+    selectedGroupKeys = CD.reconcileGroupKeys(previousGroupKeys, allGroupCatalog);
+    selectedKeys.clear();
+  } else {
+    const validKeys = new Set(
+      contacts.map((c) => selectionKey(c.clientId, c.chatId))
+    );
+    selectedKeys = CD.reconcileKeys(previousSelection, validKeys);
+    selectedGroupKeys.clear();
+  }
+
   renderGroupsList();
   renderWaGroupsSetupTable();
   updateLayoutMode();
   syncDeliveryModeUi();
-
-  if (deliveryMode === 'wa_groups') {
-    selectedGroupKeys.clear();
-    const reconciled = CD.reconcileGroupKeys(previousGroupKeys, allGroupCatalog);
-    reconciled.forEach((key) => selectedGroupKeys.add(key));
-    syncWaGroupCheckboxesFromSelection();
-    updateSelectionUI();
-    return;
-  }
-
-  if (previousSelection.size === 0) return;
-
-  const validKeys = new Set(
-    contacts.map((c) => selectionKey(c.clientId, c.chatId))
-  );
-  previousSelection.forEach((key) => {
-    if (!validKeys.has(key)) return;
-    selectedKeys.add(key);
-    const cb = groupsList.querySelector(`.contact-checkbox[data-selkey="${CSS.escape(key)}"]`);
-    if (cb) cb.checked = true;
-  });
-
-  const clientIds = [...new Set(contacts.map((c) => c.clientId).filter(Boolean))];
-  clientIds.forEach((cid) => {
-    const anyCb = groupsList.querySelector(`.contact-checkbox[data-clientid="${CSS.escape(cid)}"]`);
-    if (anyCb) syncClientCheckbox(cid, anyCb.dataset.group);
-  });
-  allGroups.forEach((g) => syncGroupCheckbox(g));
   updateSelectionUI();
 
-  const removedCount = previousSelection.size - selectedKeys.size;
+  const removedCount = deliveryMode === 'wa_groups'
+    ? previousGroupKeys.size - selectedGroupKeys.size
+    : previousSelection.size - selectedKeys.size;
   if (removedCount > 0) {
     uploadSummary.innerHTML =
       `<p class="warn-text">⚠ ${removedCount} previously selected enrollment(s) were removed ` +
@@ -805,6 +807,7 @@ excelFile.addEventListener('change', async (e) => {
   uploadSummary.innerHTML = '<p class="status-text">Parsing file...</p>';
   lockStep(stepStatus);
   selectedKeys.clear();
+  selectedGroupKeys.clear();
 
   const formData = new FormData();
   formData.append('file', file);
@@ -1329,12 +1332,6 @@ function syncDeliveryModeRadios() {
   });
 }
 
-function syncDeliveryModeUi() {
-  syncDeliveryModeRadios();
-  applyDeliveryModeUi();
-  if (deliveryMode === 'wa_groups') syncWaGroupCheckboxesFromSelection();
-}
-
 function auditBadgeClass(report) {
   if (!report) return 'audit-badge--idle';
   const { present, expected, missing, extras } = report.summary;
@@ -1634,27 +1631,61 @@ function applyDeliveryModeUi() {
   if (!groupsList) return;
   groupsList.classList.toggle('recipients--group-mode', deliveryMode === 'wa_groups');
 
-  groupsList.querySelectorAll('.group-checkbox').forEach((cb) => {
-    const group = cb.dataset.group;
+  // Read group name from the block (JS-set), not from the checkbox HTML attribute —
+  // esc()/innerHTML can diverge from allContacts[].group and wrongly disable the parent.
+  groupsList.querySelectorAll('.group-block').forEach((block) => {
+    const group = block.dataset.group;
+    const cb = block.querySelector('.group-checkbox');
+    if (!cb || group == null) return;
     const members = allContacts.filter((c) => c.group === group);
     const groupHasSelectable = members.some(isSelectableContact);
     cb.disabled = !isGroupCheckboxEnabled(group, groupHasSelectable);
-    if (deliveryMode === 'wa_groups' && cb.disabled) cb.checked = false;
+    if (deliveryMode === 'wa_groups' && cb.disabled) {
+      cb.checked = false;
+      cb.indeterminate = false;
+    }
   });
 
   groupsList.querySelectorAll('.client-checkbox, .contact-checkbox').forEach((cb) => {
     if (deliveryMode === 'wa_groups') {
       cb.disabled = true;
       cb.checked = false;
+      cb.indeterminate = false;
     }
   });
 }
 
+function syncDeliveryModeUi() {
+  syncDeliveryModeRadios();
+  applyDeliveryModeUi();
+  if (deliveryMode === 'wa_groups') syncWaGroupCheckboxesFromSelection();
+  else syncIndividualCheckboxesFromSelection();
+}
+
 function syncWaGroupCheckboxesFromSelection() {
-  groupsList.querySelectorAll('.group-checkbox').forEach((cb) => {
-    const entry = getCatalogForSheetGroup(cb.dataset.group);
+  groupsList.querySelectorAll('.group-block').forEach((block) => {
+    const cb = block.querySelector('.group-checkbox');
+    if (!cb) return;
+    const entry = getCatalogForSheetGroup(block.dataset.group);
     cb.checked = !!(entry && selectedGroupKeys.has(entry.key));
+    cb.indeterminate = false;
   });
+}
+
+/** Re-apply individual phone/client/group checkbox UI from selectedKeys. */
+function syncIndividualCheckboxesFromSelection() {
+  if (!groupsList) return;
+  groupsList.querySelectorAll('.contact-checkbox').forEach((cb) => {
+    cb.checked = selectedKeys.has(cb.dataset.selkey);
+  });
+  const seenClients = new Set();
+  groupsList.querySelectorAll('.client-checkbox').forEach((cb) => {
+    const cid = cb.dataset.clientid;
+    if (!cid || seenClients.has(cid)) return;
+    seenClients.add(cid);
+    syncClientCheckbox(cid, cb.dataset.group);
+  });
+  allGroups.forEach((g) => syncGroupCheckbox(g));
 }
 
 if (btnWaGroupsRefresh) {
@@ -1771,14 +1802,13 @@ function groupByClient(contacts) {
 }
 
 function renderGroupsList() {
-  selectedKeys.clear();
-  if (deliveryMode === 'individuals') selectedGroupKeys.clear();
+  // Do not clear selection here — callers that need a reset clear explicitly.
+  // After rebuild, checkbox UI is synced from selectedKeys / selectedGroupKeys.
   groupsList.innerHTML = '';
 
   allGroups.forEach((group) => {
     const members  = allContacts.filter((c) => c.group === group);
     const clients  = groupByClient(members);
-    const groupId  = `group-${CSS.escape(group)}`;
     const catalogEntry = getCatalogForSheetGroup(group);
     const matchSt = WGS.matchStatusForEntry(catalogEntry, waGroupStatusMap);
     const waBadge = matchSt
@@ -1802,14 +1832,15 @@ function renderGroupsList() {
     header.innerHTML = `
       <label class="group-label">
         <input type="checkbox" class="group-checkbox"
-               data-group="${esc(group)}" id="${groupId}"
                ${groupCbEnabled ? '' : 'disabled'} />
         <span class="group-name">${esc(group)}</span>
         ${daysLabel ? `<span class="group-days">${esc(daysLabel)}</span>` : ''}
         ${waBadge}
         <span class="group-badge">${clients.length}</span>
       </label>
-      <button class="btn-toggle" data-group="${esc(group)}" aria-expanded="false">הצג</button>`;
+      <button class="btn-toggle" aria-expanded="false">הצג</button>`;
+    const groupCbEl = header.querySelector('.group-checkbox');
+    groupCbEl.dataset.group = group;
     block.appendChild(header);
 
     const contactsDiv = document.createElement('div');
@@ -1827,14 +1858,15 @@ function renderGroupsList() {
       clientHeader.innerHTML = `
         <label class="client-label">
           <input type="checkbox" class="client-checkbox"
-                 data-group="${esc(group)}"
-                 data-clientid="${esc(clientId)}"
                  ${clientHasSelectable ? '' : 'disabled'} />
           <span class="client-name">${esc(client)}</span>
           <span class="group-badge">${phones.length}</span>
         </label>
-        <button class="btn-toggle btn-toggle--client" data-clientid="${esc(clientId)}"
-                aria-expanded="false">הצג</button>`;
+        <button class="btn-toggle btn-toggle--client" aria-expanded="false">הצג</button>`;
+      const clientCbEl = clientHeader.querySelector('.client-checkbox');
+      clientCbEl.dataset.group = group;
+      clientCbEl.dataset.clientid = clientId;
+      clientHeader.querySelector('.btn-toggle--client').dataset.clientid = clientId;
       clientBlock.appendChild(clientHeader);
 
       const phonesDiv = document.createElement('div');
@@ -1848,23 +1880,20 @@ function renderGroupsList() {
           (contact.unavailable ? ' contact-row--unavailable' : '');
         if (contact.unavailable) {
           row.innerHTML = `
-            <input type="checkbox" class="contact-checkbox" disabled
-                   data-selkey="${esc(selKey)}"
-                   data-chatid=""
-                   data-group="${esc(group)}"
-                   data-clientid="${esc(clientId)}" />
+            <input type="checkbox" class="contact-checkbox" disabled />
             <span class="contact-name">${esc(contact.client)}</span>
             <span class="contact-phone contact-phone--missing">${esc(contact.unavailableReason || 'אין טלפון')}</span>`;
         } else {
           row.innerHTML = `
-            <input type="checkbox" class="contact-checkbox"
-                   data-selkey="${esc(selKey)}"
-                   data-chatid="${esc(contact.chatId)}"
-                   data-group="${esc(group)}"
-                   data-clientid="${esc(clientId)}" />
+            <input type="checkbox" class="contact-checkbox" />
             <span class="contact-name">${esc(contact.role || contact.name)}</span>
             <span class="contact-phone">+${esc(contact.phone)}</span>`;
         }
+        const phoneCb = row.querySelector('.contact-checkbox');
+        phoneCb.dataset.selkey = selKey;
+        phoneCb.dataset.chatid = contact.chatId || '';
+        phoneCb.dataset.group = group;
+        phoneCb.dataset.clientid = clientId;
         phonesDiv.appendChild(row);
       });
 
@@ -1935,33 +1964,49 @@ function renderGroupsList() {
   applyDayFilter();
   applyDeliveryModeUi();
   if (deliveryMode === 'wa_groups') syncWaGroupCheckboxesFromSelection();
+  else syncIndividualCheckboxesFromSelection();
   applyWaStatusBadgesInTree();
 }
 
-/** Sync the client-level checkbox indeterminate/checked state. */
-function syncClientCheckbox(clientId, group) {
-  const clientCb = groupsList.querySelector(`.client-checkbox[data-clientid="${clientId}"]`);
-  if (!clientCb || clientCb.disabled) return;
-  const phoneCbs = groupsList.querySelectorAll(
-    `.contact-checkbox[data-clientid="${clientId}"]:not(:disabled)`
+/** Sync the client-level checkbox indeterminate/checked state from selectedKeys. */
+function syncClientCheckbox(clientId, _group) {
+  const clientCb = RSU.findByDataset(
+    groupsList.querySelectorAll('.client-checkbox'),
+    'clientid',
+    clientId
   );
-  const total    = phoneCbs.length;
-  const checked  = [...phoneCbs].filter((c) => c.checked).length;
-  clientCb.checked       = checked === total;
-  clientCb.indeterminate = checked > 0 && checked < total;
+  if (!clientCb) return;
+  const phones = allContacts.filter(
+    (c) => c.clientId === clientId && isSelectableContact(c)
+  );
+  const checkedCount = phones.filter((c) =>
+    selectedKeys.has(selectionKey(c.clientId, c.chatId))
+  ).length;
+  const state = RSU.triStateCheckbox(phones.length, checkedCount);
+  clientCb.checked = state.checked;
+  clientCb.indeterminate = state.indeterminate;
 }
 
-/** Sync the group-level checkbox indeterminate/checked state. */
+/** Sync the group-level checkbox from selectedKeys (source of truth), not DOM. */
 function syncGroupCheckbox(group) {
-  const groupCb  = groupsList.querySelector(`.group-checkbox[data-group="${group}"]`);
-  if (!groupCb || groupCb.disabled) return;
-  const phoneCbs = groupsList.querySelectorAll(
-    `.contact-checkbox[data-group="${group}"]:not(:disabled)`
+  const block = RSU.findByDataset(
+    groupsList.querySelectorAll('.group-block'),
+    'group',
+    group
   );
-  const total    = phoneCbs.length;
-  const checked  = [...phoneCbs].filter((c) => c.checked).length;
-  groupCb.checked       = checked === total;
-  groupCb.indeterminate = checked > 0 && checked < total;
+  if (!block) return;
+  const groupCb = block.querySelector('.group-checkbox');
+  if (!groupCb) return;
+  // Do not skip when disabled — still reflect selection visually.
+  const members = allContacts.filter(
+    (c) => c.group === group && isSelectableContact(c)
+  );
+  const checkedCount = members.filter((c) =>
+    selectedKeys.has(selectionKey(c.clientId, c.chatId))
+  ).length;
+  const state = RSU.triStateCheckbox(members.length, checkedCount);
+  groupCb.checked = state.checked;
+  groupCb.indeterminate = state.indeterminate;
 }
 
 function updateSelectionUI() {

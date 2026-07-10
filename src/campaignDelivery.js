@@ -20,13 +20,19 @@ function isGroupCheckboxEnabledForMode(deliveryMode, matchStatus, groupHasSelect
   return matchStatus === 'matched';
 }
 
-function reconcileGroupKeys(previousGroupKeys, groupCatalog) {
-  const valid = new Set((groupCatalog || []).map((e) => e.key));
+/** Keep only keys that still exist in `validKeys` (order not preserved). */
+function reconcileKeys(previousKeys, validKeys) {
+  const valid = validKeys instanceof Set ? validKeys : new Set(validKeys || []);
   const next = new Set();
-  for (const key of previousGroupKeys || []) {
+  for (const key of previousKeys || []) {
     if (valid.has(key)) next.add(key);
   }
   return next;
+}
+
+function reconcileGroupKeys(previousGroupKeys, groupCatalog) {
+  const valid = new Set((groupCatalog || []).map((e) => e.key));
+  return reconcileKeys(previousGroupKeys, valid);
 }
 
 function radioValueForMode(deliveryMode) {
@@ -37,6 +43,7 @@ const campaignDeliveryApi = {
   normalizeDeliveryMode,
   resolveDeliveryModeAfterCatalogChange,
   isGroupCheckboxEnabledForMode,
+  reconcileKeys,
   reconcileGroupKeys,
   radioValueForMode,
 };

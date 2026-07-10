@@ -44,3 +44,15 @@ describe('campaignDelivery selected-group reconciliation', () => {
     assert.deepEqual([...next], ['id:100']);
   });
 });
+
+describe('campaignDelivery selection-key reconciliation', () => {
+  test('keeps only keys still present after sheet sync', () => {
+    const prev = new Set(['a:1', 'b:2', 'c:3']);
+    const next = CD.reconcileKeys(prev, new Set(['a:1', 'c:3']));
+    assert.deepEqual([...next].sort(), ['a:1', 'c:3']);
+  });
+
+  test('empty previous yields empty set', () => {
+    assert.deepEqual([...CD.reconcileKeys(new Set(), new Set(['a:1']))], []);
+  });
+});

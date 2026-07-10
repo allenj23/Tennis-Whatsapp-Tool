@@ -1070,6 +1070,12 @@ input[type="file"] {
   accent-color: #25d366;
 }
 
+.group-label input[type="checkbox"]:indeterminate,
+.client-label input[type="checkbox"]:indeterminate {
+  accent-color: #25d366;
+  opacity: 1;
+}
+
 .group-name {
   color: #1a1a1a;
 }
