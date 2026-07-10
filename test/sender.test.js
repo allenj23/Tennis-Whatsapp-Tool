@@ -8,10 +8,27 @@ const {
 } = require('./helpers/wa-mock');
 
 // Load sender.js once with whatsapp + whatsapp-web.js replaced by fakes.
-const { sendCampaign, dedupeChatIds, setFakeClient, MessageMediaCalls, getEnsureReadyCalls, friendlySendError, MSG_NUMBER_NOT_ON_WA } = loadSenderWithMocks();
+const {
+  sendCampaign,
+  dedupeChatIds,
+  setFakeClient,
+  setHealthy,
+  MessageMediaCalls,
+  getEnsureReadyCalls,
+  resetEnsureReadyCalls,
+  friendlySendError,
+  MSG_NUMBER_NOT_ON_WA,
+  MSG_DELIVERY_UNCONFIRMED,
+  MSG_SESSION_UNHEALTHY,
+} = loadSenderWithMocks();
 
 let restoreTimers;
-beforeEach(() => { restoreTimers = patchInstantTimers(); MessageMediaCalls.length = 0; });
+beforeEach(() => {
+  restoreTimers = patchInstantTimers();
+  MessageMediaCalls.length = 0;
+  resetEnsureReadyCalls();
+  setHealthy(true);
+});
 afterEach(() => { restoreTimers(); });
 
 const contacts = [
@@ -57,6 +74,14 @@ describe('sender.sendCampaign — text messages (expected PASS)', () => {
 
     assert.equal(client.sent.length, 2);
     assert.deepEqual(client.sent.map((s) => s.chatId), [ids[0], ids[1]]);
+  });
+
+  test('sends with waitUntilMsgSent so local-store-only success is not enough', async () => {
+    const client = makeFakeClient();
+    setFakeClient(client);
+    const io = makeFakeIo();
+    await sendCampaign({ chatIds: [ids[0]], message: 'Hi', media: null, io, contacts });
+    assert.equal(client.sent[0].options.waitUntilMsgSent, true);
   });
 
   test('sends a plain text message to each recipient, in order', async () => {
@@ -169,16 +194,63 @@ describe('sender.sendCampaign — failure handling (expected PASS)', () => {
 });
 
 describe('sender.sendCampaign — resilience (expected PASS)', () => {
-  test('WhatsApp disconnecting mid-flight (null client) degrades to per-recipient failures, not a crash', async () => {
+  test('WhatsApp disconnecting mid-flight (null client) aborts and reconnects', async () => {
     setFakeClient(null); // simulate disconnect between route guard and send
     const io = makeFakeIo();
 
-    // Must not throw; each recipient should be reported failed and a summary emitted.
     await assert.doesNotReject(
-      sendCampaign({ chatIds: [ids[0]], message: 'Hi', media: null, io, contacts })
+      sendCampaign({ chatIds: [ids[0], ids[1]], message: 'Hi', media: null, io, contacts })
     );
     assert.equal(io.progressFor(ids[0]).at(-1).payload.status, 'failed');
-    assert.deepEqual(io.byType('send:done')[0].payload, { total: 1, sent: 0, failed: 1, aborted: false });
+    assert.equal(io.progressFor(ids[0]).at(-1).payload.error, MSG_SESSION_UNHEALTHY);
+    assert.equal(io.byType('send:aborted').length, 1);
+    assert.equal(getEnsureReadyCalls(), 1);
+    assert.deepEqual(io.byType('send:done')[0].payload, {
+      total: 2, sent: 0, failed: 1, aborted: true,
+    });
+    // Must not continue after abort
+    assert.equal(io.progressFor(ids[1]).length, 0);
+  });
+
+  test('zombie session (no server ACK) fails closed and aborts campaign', async () => {
+    const client = makeFakeClient({ hangChatIds: [ids[0]] });
+    setFakeClient(client);
+    const io = makeFakeIo();
+
+    await sendCampaign({
+      chatIds: ids,
+      message: 'Hi',
+      media: null,
+      io,
+      contacts,
+      ackTimeoutMs: 30,
+    });
+
+    assert.equal(io.progressFor(ids[0]).at(-1).payload.status, 'failed');
+    assert.equal(io.progressFor(ids[0]).at(-1).payload.error, MSG_DELIVERY_UNCONFIRMED);
+    assert.equal(io.byType('send:aborted').length, 1);
+    assert.equal(io.byType('send:aborted')[0].payload.reason, 'delivery_unconfirmed');
+    assert.equal(getEnsureReadyCalls(), 1);
+    assert.deepEqual(io.byType('send:done')[0].payload, {
+      total: 3, sent: 0, failed: 1, aborted: true,
+    });
+    assert.equal(io.progressFor(ids[1]).length, 0);
+  });
+
+  test('unhealthy session before send fails closed without claiming success', async () => {
+    setFakeClient(makeFakeClient());
+    setHealthy(false);
+    const io = makeFakeIo();
+
+    await sendCampaign({ chatIds: ids, message: 'Hi', media: null, io, contacts });
+
+    setHealthy(true);
+    assert.equal(io.progressFor(ids[0]).at(-1).payload.status, 'failed');
+    assert.equal(io.progressFor(ids[0]).at(-1).payload.error, MSG_SESSION_UNHEALTHY);
+    assert.equal(io.byType('send:aborted').length, 1);
+    assert.deepEqual(io.byType('send:done')[0].payload, {
+      total: 3, sent: 0, failed: 1, aborted: true,
+    });
   });
 
   test('stale session error aborts campaign and triggers reconnect', async () => {

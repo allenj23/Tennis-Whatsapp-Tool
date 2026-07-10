@@ -185,6 +185,14 @@ function mapFriendlyWaError(error) {
     return 'וואטסאפ לא מזהה את המספר. בדקו בגיליון שהמספר נכון ושיש עליו וואטסאפ, '
       + 'או פתחו שיחה ידנית פעם אחת מהטלפון של המשרד ואז נסו שוב («נסה שוב את שנכשלו»).';
   }
+  if (msg.includes('send_ack_timeout') || msg.includes('send_no_message_id')
+    || msg.includes('delivery_unconfirmed') || msg.includes('לא אושרה על ידי וואטסאפ')) {
+    return 'השליחה לא אושרה על ידי וואטסאפ (החיבור כנראה נותק בשקט). '
+      + 'המערכת מתחברת מחדש — בדקו בצ׳אטים בוואטסאפ ואז שלחו שוב את שנכשלו.';
+  }
+  if (msg.includes('send_session_unhealthy') || msg.includes('לא תקין כרגע')) {
+    return 'החיבור לוואטסאפ לא תקין כרגע. המערכת מתחברת מחדש — המתינו ואז שלחו שוב.';
+  }
   if (msg.includes('browser is already running') || msg.includes('userdatadir')
     || msg.includes('singletonlock') || msg.includes('profile appears to be in use')
     || (msg.includes('ebusy') && (msg.includes('wwebjs') || msg.includes('session')))) {

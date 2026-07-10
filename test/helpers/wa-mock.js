@@ -25,8 +25,10 @@ function loadSenderWithMocks() {
 
   let fakeClient = null;
   let ensureReadyCalls = 0;
+  let healthy = true;
   const setFakeClient = (c) => { fakeClient = c; };
   const getFakeClient = () => fakeClient;
+  const setHealthy = (v) => { healthy = !!v; };
 
   // Seed the cache so sender.js picks up the fakes on require.
   require.cache[waWebPath] = {
@@ -39,6 +41,7 @@ function loadSenderWithMocks() {
       getClient: () => fakeClient,
       init: () => {},
       getStatus: () => ({ state: 'ready', info: null }),
+      isClientHealthy: async () => healthy,
       isStaleSessionError: (err) => {
         const msg = String(err?.message || err || '').toLowerCase();
         return /detached frame|target closed|session closed|protocol error/i.test(msg);
@@ -57,7 +60,12 @@ function loadSenderWithMocks() {
     STALE_ABORT_MSG,
     friendlySendError,
     isNumberUnresolvedError,
+    isDeliveryUnconfirmedError,
     MSG_NUMBER_NOT_ON_WA,
+    MSG_DELIVERY_UNCONFIRMED,
+    MSG_SESSION_UNHEALTHY,
+    DELAY_MIN_MS,
+    DELAY_MAX_MS,
   } = require(senderPath);
 
   return {
@@ -66,17 +74,25 @@ function loadSenderWithMocks() {
     STALE_ABORT_MSG,
     friendlySendError,
     isNumberUnresolvedError,
+    isDeliveryUnconfirmedError,
     MSG_NUMBER_NOT_ON_WA,
+    MSG_DELIVERY_UNCONFIRMED,
+    MSG_SESSION_UNHEALTHY,
     setFakeClient,
     getFakeClient,
+    setHealthy,
     MessageMediaCalls,
     getEnsureReadyCalls: () => ensureReadyCalls,
+    resetEnsureReadyCalls: () => { ensureReadyCalls = 0; },
+    DELAY_MIN_MS,
+    DELAY_MAX_MS,
   };
 }
 
 /** A fake WhatsApp client that records sends and can be told which chatIds fail. */
-function makeFakeClient({ failChatIds = [], failError = null } = {}) {
+function makeFakeClient({ failChatIds = [], failError = null, hangChatIds = [], resolveWithoutId = false } = {}) {
   const failSet = new Set(failChatIds);
+  const hangSet = new Set(hangChatIds);
   const sent = [];
   return {
     sent,
@@ -85,6 +101,11 @@ function makeFakeClient({ failChatIds = [], failError = null } = {}) {
       if (failSet.has(chatId)) {
         throw failError || new Error(`send failed for ${chatId}`);
       }
+      if (hangSet.has(chatId)) {
+        // Never resolves — exercises SEND_ACK_TIMEOUT when waitUntilMsgSent is used.
+        await new Promise(() => {});
+      }
+      if (resolveWithoutId) return {};
       return { id: { _serialized: `${chatId}_msg` } };
     },
   };
@@ -104,12 +125,18 @@ function makeFakeIo() {
 }
 
 /**
- * Replace global setTimeout with an immediate (microtask) version so the
- * sender's throttle delay does not slow the suite. Returns a restore fn.
+ * Collapse only the sender's inter-message throttle (2–5s). Keep short timers
+ * (ACK timeout in tests) on the real clock so Promise.race still works.
  */
 function patchInstantTimers() {
   const original = global.setTimeout;
-  global.setTimeout = (fn) => { Promise.resolve().then(fn); return 0; };
+  global.setTimeout = (fn, ms, ...args) => {
+    if (typeof ms === 'number' && ms >= 2000 && ms <= 5000) {
+      Promise.resolve().then(() => fn(...args));
+      return 0;
+    }
+    return original(fn, ms, ...args);
+  };
   return () => { global.setTimeout = original; };
 }
 

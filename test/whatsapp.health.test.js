@@ -182,6 +182,17 @@ describe('whatsapp health layer', () => {
     assert.equal(await mod.isClientHealthy(), false);
   });
 
+  test('isClientHealthy returns false when getState is not CONNECTED', async () => {
+    const { mod, instances } = loadWhatsappWithMocks({
+      healthy: true,
+      getStateImpl: async () => 'TIMEOUT',
+    });
+    const io = { events: [], emit() {} };
+    mod.init(io);
+    instances[0].emit('ready');
+    assert.equal(await mod.isClientHealthy(), false);
+  });
+
   test('softRestart emits wa:reconnecting and boots a new client', async () => {
     const { mod, instances } = loadWhatsappWithMocks();
     const io = { events: [], emit(event, payload) { this.events.push({ event, payload }); } };

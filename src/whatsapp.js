@@ -73,12 +73,15 @@ async function isClientHealthy() {
     if (!page || (typeof page.isClosed === 'function' && page.isClosed())) return false;
 
     if (typeof client.getState === 'function') {
-      await Promise.race([
+      const state = await Promise.race([
         client.getState(),
         new Promise((_, reject) => {
           setTimeout(() => reject(new Error('health check timeout')), HEALTH_CHECK_TIMEOUT_MS);
         }),
       ]);
+      // CONNECTED is the only state that can actually deliver. OPENING/PAIRING/etc.
+      // mean the socket is not ready — treat as unhealthy so we do not false-send.
+      if (state && state !== 'CONNECTED') return false;
     }
     return true;
   } catch {
