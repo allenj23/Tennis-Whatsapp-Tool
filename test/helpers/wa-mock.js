@@ -51,12 +51,22 @@ function loadSenderWithMocks() {
   };
 
   delete require.cache[senderPath];
-  const { sendCampaign, dedupeChatIds, STALE_ABORT_MSG } = require(senderPath);
+  const {
+    sendCampaign,
+    dedupeChatIds,
+    STALE_ABORT_MSG,
+    friendlySendError,
+    isNumberUnresolvedError,
+    MSG_NUMBER_NOT_ON_WA,
+  } = require(senderPath);
 
   return {
     sendCampaign,
     dedupeChatIds,
     STALE_ABORT_MSG,
+    friendlySendError,
+    isNumberUnresolvedError,
+    MSG_NUMBER_NOT_ON_WA,
     setFakeClient,
     getFakeClient,
     MessageMediaCalls,

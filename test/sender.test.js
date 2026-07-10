@@ -8,7 +8,7 @@ const {
 } = require('./helpers/wa-mock');
 
 // Load sender.js once with whatsapp + whatsapp-web.js replaced by fakes.
-const { sendCampaign, dedupeChatIds, setFakeClient, MessageMediaCalls, getEnsureReadyCalls } = loadSenderWithMocks();
+const { sendCampaign, dedupeChatIds, setFakeClient, MessageMediaCalls, getEnsureReadyCalls, friendlySendError, MSG_NUMBER_NOT_ON_WA } = loadSenderWithMocks();
 
 let restoreTimers;
 beforeEach(() => { restoreTimers = patchInstantTimers(); MessageMediaCalls.length = 0; });
@@ -25,6 +25,19 @@ describe('sender.dedupeChatIds', () => {
   test('drops duplicate chatIds while preserving first-seen order', () => {
     const dup = [ids[0], ids[1], ids[0], ids[2], ids[1]];
     assert.deepEqual(dedupeChatIds(dup), ids);
+  });
+});
+
+describe('sender.friendlySendError — clerk-facing LID failures', () => {
+  test('maps No LID for user to actionable Hebrew guidance', () => {
+    const msg = friendlySendError(new Error('No LID for user'));
+    assert.equal(msg, MSG_NUMBER_NOT_ON_WA);
+    assert.match(msg, /גיליון/);
+    assert.match(msg, /ידנית/);
+  });
+
+  test('maps not-registered style errors the same way', () => {
+    assert.equal(friendlySendError(new Error('Number not registered on WhatsApp')), MSG_NUMBER_NOT_ON_WA);
   });
 });
 
@@ -124,6 +137,20 @@ describe('sender.sendCampaign — failure handling (expected PASS)', () => {
     assert.match(failEvent.payload.error, /send failed/);
 
     assert.deepEqual(io.byType('send:done')[0].payload, { total: 3, sent: 2, failed: 1, aborted: false });
+  });
+
+  test('No LID failure emits Hebrew guidance on the failed progress event', async () => {
+    const client = makeFakeClient({
+      failChatIds: [ids[0]],
+      failError: new Error('No LID for user'),
+    });
+    setFakeClient(client);
+    const io = makeFakeIo();
+
+    await sendCampaign({ chatIds: [ids[0]], message: 'Hi', media: null, io, contacts });
+
+    const failEvent = io.progressFor(ids[0]).find((e) => e.payload.status === 'failed');
+    assert.equal(failEvent.payload.error, MSG_NUMBER_NOT_ON_WA);
   });
 
   test('all recipients failing still completes with a done summary', async () => {

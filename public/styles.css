@@ -1257,8 +1257,10 @@ input[type="file"] {
 /* Status rows */
 .status-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 6px 12px;
   padding: 8px 0;
   border-bottom: 1px solid #f0f0f0;
   font-size: 13px;
@@ -1270,7 +1272,15 @@ input[type="file"] {
 
 .status-name {
   flex: 1;
+  min-width: 8rem;
   color: #1a1a1a;
+}
+
+.status-error-detail {
+  flex: 1 1 100%;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #721c24;
 }
 
 /* Status badges */

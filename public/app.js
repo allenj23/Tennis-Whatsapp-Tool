@@ -178,6 +178,13 @@ const WA_BANNER_OFFLINE = 'וואטסאפ לא מחובר';
 function mapFriendlyWaError(error) {
   const msg = String(error || '').toLowerCase();
   if (!msg) return 'שגיאה לא ידועה';
+  if (msg.includes('no lid') || msg.includes('lid for user') || msg.includes('not registered')
+    || msg.includes('invalid wid') || msg.includes('no wid')
+    || (msg.includes('lid') && (msg.includes('not found') || msg.includes('undefined')))
+    || msg.includes('לא מזהה את המספר')) {
+    return 'וואטסאפ לא מזהה את המספר. בדקו בגיליון שהמספר נכון ושיש עליו וואטסאפ, '
+      + 'או פתחו שיחה ידנית פעם אחת מהטלפון של המשרד ואז נסו שוב («נסה שוב את שנכשלו»).';
+  }
   if (msg.includes('browser is already running') || msg.includes('userdatadir')
     || msg.includes('singletonlock') || msg.includes('profile appears to be in use')
     || (msg.includes('ebusy') && (msg.includes('wwebjs') || msg.includes('session')))) {
@@ -2495,8 +2502,15 @@ function makeStatusRow(chatId, name, status, error) {
   // esc() name — comes from Excel file (R2).
   row.innerHTML = `
     <span class="status-name">${esc(name)}</span>
-    ${renderStatusBadge(status, error)}`;
+    ${renderStatusBadge(status, error)}
+    ${renderStatusErrorDetail(status, error)}`;
   return row;
+}
+
+function renderStatusErrorDetail(status, error) {
+  if (status !== 'failed' || !error) return '';
+  const friendly = mapFriendlyWaError(error);
+  return `<span class="status-error-detail">${esc(friendly)}</span>`;
 }
 
 function renderStatusBadge(status, error) {
@@ -2516,6 +2530,10 @@ function updateStatusRow(chatId, status, error) {
   const newBadge = renderStatusBadge(status, error);
   if (badge) badge.outerHTML = newBadge;
   else row.insertAdjacentHTML('beforeend', newBadge);
+
+  row.querySelector('.status-error-detail')?.remove();
+  const detail = renderStatusErrorDetail(status, error);
+  if (detail) row.insertAdjacentHTML('beforeend', detail);
 }
 
 // ── Socket: live send progress ────────────────────────────────────────────────

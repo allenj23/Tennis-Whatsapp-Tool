@@ -7,6 +7,10 @@ const DELAY_MAX_MS = 5000;
 
 const STALE_ABORT_MSG = 'החיבור לוואטסאפ התנתק. המערכת מנסה להתחבר מחדש.';
 
+const MSG_NUMBER_NOT_ON_WA =
+  'וואטסאפ לא מזהה את המספר. בדקו בגיליון שהמספר נכון ושיש עליו וואטסאפ, ' +
+  'או פתחו שיחה ידנית פעם אחת מהטלפון של המשרד ואז נסו שוב («נסה שוב את שנכשלו»).';
+
 function randomDelay() {
   return new Promise((resolve) =>
     setTimeout(resolve, DELAY_MIN_MS + Math.random() * (DELAY_MAX_MS - DELAY_MIN_MS))
@@ -26,23 +30,26 @@ function dedupeChatIds(chatIds) {
 }
 
 /**
- * Send a message to a list of recipients one by one.
- * Emits 'send:progress' on the socket after each attempt.
- *
- * @param {object} opts
- * @param {string[]}      opts.chatIds   - WhatsApp chat IDs (e.g. "972501234567@c.us")
- * @param {string}        opts.message   - Text body
- * @param {object|null}   opts.media     - { buffer, mimetype, filename } or null
- * @param {object}        opts.io        - socket.io server instance
- * @param {object[]}      opts.contacts  - Full contact list for name lookup
+ * Emit to the authenticated browser target (or all sockets in non-OAuth mode).
  */
 function _emit(io, event, data) {
   const { broadcastTarget } = require('./google-auth/socketAuth');
   broadcastTarget(io).emit(event, data);
 }
 
+function isNumberUnresolvedError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return msg.includes('no lid')
+    || msg.includes('lid for user')
+    || msg.includes('not registered')
+    || msg.includes('invalid wid')
+    || msg.includes('no wid')
+    || (msg.includes('lid') && (msg.includes('not found') || msg.includes('undefined')));
+}
+
 function friendlySendError(err) {
   if (whatsapp.isStaleSessionError(err)) return STALE_ABORT_MSG;
+  if (isNumberUnresolvedError(err)) return MSG_NUMBER_NOT_ON_WA;
   return err?.message || 'שגיאה לא ידועה';
 }
 
@@ -109,4 +116,11 @@ async function sendCampaign({ chatIds, message, media, io, contacts }) {
   console.log(`Campaign done — ${sentCount} sent, ${failedCount} failed${abortedStale ? ' (aborted: stale session)' : ''}`);
 }
 
-module.exports = { sendCampaign, dedupeChatIds, STALE_ABORT_MSG };
+module.exports = {
+  sendCampaign,
+  dedupeChatIds,
+  friendlySendError,
+  isNumberUnresolvedError,
+  STALE_ABORT_MSG,
+  MSG_NUMBER_NOT_ON_WA,
+};
