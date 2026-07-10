@@ -8,7 +8,7 @@ const {
 } = require('./helpers/wa-mock');
 
 // Load sender.js once with whatsapp + whatsapp-web.js replaced by fakes.
-const { sendCampaign, dedupeChatIds, setFakeClient, MessageMediaCalls } = loadSenderWithMocks();
+const { sendCampaign, dedupeChatIds, setFakeClient, MessageMediaCalls, getEnsureReadyCalls } = loadSenderWithMocks();
 
 let restoreTimers;
 beforeEach(() => { restoreTimers = patchInstantTimers(); MessageMediaCalls.length = 0; });
@@ -72,7 +72,7 @@ describe('sender.sendCampaign — text messages (expected PASS)', () => {
     }
     const done = io.byType('send:done');
     assert.equal(done.length, 1);
-    assert.deepEqual(done[0].payload, { total: 3, sent: 3, failed: 0 });
+    assert.deepEqual(done[0].payload, { total: 3, sent: 3, failed: 0, aborted: false });
   });
 
   test('resolves contact name from contacts list', async () => {
@@ -123,21 +123,21 @@ describe('sender.sendCampaign — failure handling (expected PASS)', () => {
     const failEvent = io.progressFor(ids[1]).find((e) => e.payload.status === 'failed');
     assert.match(failEvent.payload.error, /send failed/);
 
-    assert.deepEqual(io.byType('send:done')[0].payload, { total: 3, sent: 2, failed: 1 });
+    assert.deepEqual(io.byType('send:done')[0].payload, { total: 3, sent: 2, failed: 1, aborted: false });
   });
 
   test('all recipients failing still completes with a done summary', async () => {
     setFakeClient(makeFakeClient({ failChatIds: ids }));
     const io = makeFakeIo();
     await sendCampaign({ chatIds: ids, message: 'Hi', media: null, io, contacts });
-    assert.deepEqual(io.byType('send:done')[0].payload, { total: 3, sent: 0, failed: 3 });
+    assert.deepEqual(io.byType('send:done')[0].payload, { total: 3, sent: 0, failed: 3, aborted: false });
   });
 
   test('empty recipient list completes cleanly with zero counts', async () => {
     setFakeClient(makeFakeClient());
     const io = makeFakeIo();
     await sendCampaign({ chatIds: [], message: 'Hi', media: null, io, contacts });
-    assert.deepEqual(io.byType('send:done')[0].payload, { total: 0, sent: 0, failed: 0 });
+    assert.deepEqual(io.byType('send:done')[0].payload, { total: 0, sent: 0, failed: 0, aborted: false });
   });
 });
 
@@ -151,6 +151,26 @@ describe('sender.sendCampaign — resilience (expected PASS)', () => {
       sendCampaign({ chatIds: [ids[0]], message: 'Hi', media: null, io, contacts })
     );
     assert.equal(io.progressFor(ids[0]).at(-1).payload.status, 'failed');
-    assert.deepEqual(io.byType('send:done')[0].payload, { total: 1, sent: 0, failed: 1 });
+    assert.deepEqual(io.byType('send:done')[0].payload, { total: 1, sent: 0, failed: 1, aborted: false });
+  });
+
+  test('stale session error aborts campaign and triggers reconnect', async () => {
+    const staleErr = new Error('attempted to use detached Frame');
+    const client = makeFakeClient({
+      failChatIds: [ids[0]],
+      failError: staleErr,
+    });
+    setFakeClient(client);
+    const io = makeFakeIo();
+
+    await sendCampaign({ chatIds: ids, message: 'Hi', media: null, io, contacts });
+
+    assert.equal(client.sent.length, 1);
+    assert.equal(io.byType('send:aborted').length, 1);
+    assert.equal(getEnsureReadyCalls(), 1);
+    assert.deepEqual(io.byType('send:done')[0].payload, {
+      total: 3, sent: 0, failed: 1, aborted: true,
+    });
+    assert.equal(io.progressFor(ids[1]).length, 0);
   });
 });

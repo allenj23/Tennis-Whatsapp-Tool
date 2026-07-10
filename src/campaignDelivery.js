@@ -33,7 +33,7 @@ function radioValueForMode(deliveryMode) {
   return normalizeDeliveryMode(deliveryMode);
 }
 
-const api = {
+const campaignDeliveryApi = {
   normalizeDeliveryMode,
   resolveDeliveryModeAfterCatalogChange,
   isGroupCheckboxEnabledForMode,
@@ -42,7 +42,7 @@ const api = {
 };
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = api;
+  module.exports = campaignDeliveryApi;
 } else if (typeof window !== 'undefined') {
-  window.CampaignDelivery = api;
+  window.CampaignDelivery = campaignDeliveryApi;
 }

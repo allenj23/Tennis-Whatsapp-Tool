@@ -24,6 +24,7 @@ function loadSenderWithMocks() {
   }
 
   let fakeClient = null;
+  let ensureReadyCalls = 0;
   const setFakeClient = (c) => { fakeClient = c; };
   const getFakeClient = () => fakeClient;
 
@@ -34,17 +35,37 @@ function loadSenderWithMocks() {
   };
   require.cache[waPath] = {
     id: waPath, filename: waPath, loaded: true,
-    exports: { getClient: () => fakeClient, init: () => {}, getStatus: () => ({ state: 'ready', info: null }) },
+    exports: {
+      getClient: () => fakeClient,
+      init: () => {},
+      getStatus: () => ({ state: 'ready', info: null }),
+      isStaleSessionError: (err) => {
+        const msg = String(err?.message || err || '').toLowerCase();
+        return /detached frame|target closed|session closed|protocol error/i.test(msg);
+      },
+      ensureReady: async () => {
+        ensureReadyCalls++;
+        return { ok: true };
+      },
+    },
   };
 
   delete require.cache[senderPath];
-  const { sendCampaign, dedupeChatIds } = require(senderPath);
+  const { sendCampaign, dedupeChatIds, STALE_ABORT_MSG } = require(senderPath);
 
-  return { sendCampaign, dedupeChatIds, setFakeClient, getFakeClient, MessageMediaCalls };
+  return {
+    sendCampaign,
+    dedupeChatIds,
+    STALE_ABORT_MSG,
+    setFakeClient,
+    getFakeClient,
+    MessageMediaCalls,
+    getEnsureReadyCalls: () => ensureReadyCalls,
+  };
 }
 
 /** A fake WhatsApp client that records sends and can be told which chatIds fail. */
-function makeFakeClient({ failChatIds = [] } = {}) {
+function makeFakeClient({ failChatIds = [], failError = null } = {}) {
   const failSet = new Set(failChatIds);
   const sent = [];
   return {
@@ -52,7 +73,7 @@ function makeFakeClient({ failChatIds = [] } = {}) {
     async sendMessage(chatId, content, options) {
       sent.push({ chatId, content, options });
       if (failSet.has(chatId)) {
-        throw new Error(`send failed for ${chatId}`);
+        throw failError || new Error(`send failed for ${chatId}`);
       }
       return { id: { _serialized: `${chatId}_msg` } };
     },

@@ -103,10 +103,7 @@ const btnSendCount         = document.getElementById('btn-send-count');
 const composeCount         = document.getElementById('compose-recipient-count');
 const templateUrgent       = document.getElementById('template-urgent');
 const templateChips        = document.getElementById('template-chips');
-const templateManage       = document.getElementById('template-manage');
-const templateManageList   = document.getElementById('template-manage-list');
-const btnTemplateManage    = document.getElementById('btn-template-manage');
-const btnTemplateSave      = document.getElementById('btn-template-save');
+const btnTemplateAdd       = document.getElementById('btn-template-add');
 const templateError        = document.getElementById('template-error');
 
 const stepStatus           = document.getElementById('step-status');
@@ -115,6 +112,8 @@ const sendProgressFill     = document.getElementById('send-progress-fill');
 const sendProgressLabel    = document.getElementById('send-progress-label');
 const sendProgress         = document.getElementById('send-progress');
 const sendSummary          = document.getElementById('send-summary');
+const waStatusBanner       = document.getElementById('wa-status-banner');
+const waStatusBannerText   = document.getElementById('wa-status-banner-text');
 const sendRetryFooter      = document.getElementById('send-retry-footer');
 const btnRetryFailed       = document.getElementById('btn-retry-failed');
 
@@ -137,6 +136,9 @@ let _sheetConfigured    = false;
 let _activeSheetLabel   = '';
 let _templates          = [];
 let _selectedTemplateId = '';
+let editingTemplateId   = null;
+let editingTemplateNameDraft = '';
+let templateDraftBeforeInlineEdit = null;
 let _waReady            = false;
 let activeDayFilter     = new Set();
 
@@ -156,6 +158,70 @@ const CD = window.CampaignDelivery;
 const WGS = window.WaGroupUiSync;
 
 // ── Generic helpers ───────────────────────────────────────────────────────────
+const WA_BANNER_READY = 'מחובר לוואטסאפ — אפשר לשלוח';
+const WA_BANNER_RECONNECTING = 'מתחבר מחדש לוואטסאפ... המתינו רגע';
+const WA_BANNER_QR = 'נדרש לסרוק QR — פנו למשרד או סרקו מחדש';
+const WA_BANNER_OFFLINE = 'וואטסאפ לא מחובר';
+
+function mapFriendlyWaError(error) {
+  const msg = String(error || '').toLowerCase();
+  if (!msg) return 'שגיאה לא ידועה';
+  if (msg.includes('browser is already running') || msg.includes('userdatadir')
+    || msg.includes('singletonlock') || msg.includes('profile appears to be in use')
+    || (msg.includes('ebusy') && (msg.includes('wwebjs') || msg.includes('session')))) {
+    return 'המערכת מתחברת מחדש לוואטסאפ. המתינו רגע.';
+  }
+  if (msg.includes('detached frame') || msg.includes('target closed') || msg.includes('session closed')
+    || msg.includes('protocol error')) {
+    return 'החיבור לוואטסאפ התנתק. המערכת מנסה להתחבר מחדש.';
+  }
+  if (msg.includes('not connected') || msg.includes('not ready') || msg.includes('לא מוכן')) {
+    return 'וואטסאפ עדיין לא מוכן לשליחה.';
+  }
+  if (msg.includes('reconnect') || msg.includes('מתחבר מחדש') || msg.includes('נדרש לסרוק')) {
+    return String(error).includes('נדרש') ? String(error) : 'וואטסאפ מתחבר מחדש. נסו שוב בעוד כמה שניות.';
+  }
+  if (msg.includes('failed to fetch') || msg.includes('network') || msg.includes('could not reach')) {
+    return 'לא ניתן להגיע למערכת. בדקו שהמחשב במשרד דלוק.';
+  }
+  // Never show raw English technical errors to the clerk
+  if (/^[a-z0-9].*[.!]?\s*$/i.test(String(error)) && /[A-Za-z]{4,}/.test(String(error))
+    && !/[\u0590-\u05FF]/.test(String(error))) {
+    return 'וואטסאפ מתחבר מחדש. נסו שוב בעוד כמה שניות.';
+  }
+  return String(error);
+}
+
+function isBrowserLockMessage(msg) {
+  const s = String(msg || '').toLowerCase();
+  return s.includes('browser is already running') || s.includes('userdatadir')
+    || s.includes('singletonlock') || s.includes('profile appears to be in use')
+    || (s.includes('ebusy') && (s.includes('wwebjs') || s.includes('session')));
+}
+
+function updateWaBanner(mode) {
+  if (!waStatusBanner || !waStatusBannerText) return;
+  if (mode === 'ready') {
+    waStatusBanner.className = 'wa-status-banner wa-status-banner--ready';
+    waStatusBannerText.textContent = WA_BANNER_READY;
+    waStatusBanner.classList.remove('hidden');
+  } else if (mode === 'reconnecting') {
+    waStatusBanner.className = 'wa-status-banner wa-status-banner--reconnecting';
+    waStatusBannerText.textContent = WA_BANNER_RECONNECTING;
+    waStatusBanner.classList.remove('hidden');
+  } else if (mode === 'qr') {
+    waStatusBanner.className = 'wa-status-banner wa-status-banner--offline';
+    waStatusBannerText.textContent = WA_BANNER_QR;
+    waStatusBanner.classList.remove('hidden');
+  } else if (mode === 'hidden') {
+    waStatusBanner.classList.add('hidden');
+  } else {
+    waStatusBanner.className = 'wa-status-banner wa-status-banner--offline';
+    waStatusBannerText.textContent = WA_BANNER_OFFLINE;
+    waStatusBanner.classList.remove('hidden');
+  }
+}
+
 function showWaState(state) {
   waStateWaiting.classList.toggle('hidden', state !== 'waiting');
   waStateLoading.classList.toggle('hidden', state !== 'loading');
@@ -166,26 +232,43 @@ function showWaState(state) {
 
   if (!headerWaBadge) return;
   if (state === 'ready') {
-    headerWaBadge.textContent = 'Online';
+    headerWaBadge.textContent = 'מחובר';
     headerWaBadge.className = 'badge badge--online';
     waConnectedName.classList.remove('hidden');
     btnWaDisconnect.classList.remove('hidden');
-  } else if (state === 'loading') {
-    headerWaBadge.textContent = 'Connecting…';
+    updateWaBanner('ready');
+  } else if (state === 'reconnecting') {
+    headerWaBadge.textContent = 'מתחבר מחדש';
     headerWaBadge.className = 'badge badge--sending';
     waConnectedName.classList.add('hidden');
     btnWaDisconnect.classList.add('hidden');
+    updateWaBanner('reconnecting');
+  } else if (state === 'loading') {
+    headerWaBadge.textContent = 'טוען...';
+    headerWaBadge.className = 'badge badge--sending';
+    waConnectedName.classList.add('hidden');
+    btnWaDisconnect.classList.add('hidden');
+    updateWaBanner('reconnecting');
   } else if (state === 'error') {
-    headerWaBadge.textContent = 'Error';
+    headerWaBadge.textContent = 'שגיאה';
     headerWaBadge.className = 'badge badge--failed';
     waConnectedName.classList.add('hidden');
     btnWaDisconnect.classList.add('hidden');
-  } else {
-    headerWaBadge.textContent = 'Offline';
+    updateWaBanner('qr');
+  } else if (state === 'waiting') {
+    headerWaBadge.textContent = 'ממתין ל-QR';
     headerWaBadge.className = 'badge badge--offline';
     waConnectedName.classList.add('hidden');
     btnWaDisconnect.classList.add('hidden');
+    updateWaBanner('qr');
+  } else {
+    headerWaBadge.textContent = 'לא מחובר';
+    headerWaBadge.className = 'badge badge--offline';
+    waConnectedName.classList.add('hidden');
+    btnWaDisconnect.classList.add('hidden');
+    updateWaBanner('offline');
   }
+  validateSendButton();
 }
 
 function unlockStep(el) { if (el) el.classList.remove('hidden'); }
@@ -230,6 +313,9 @@ socket.on('connect', () => {
 socket.on('disconnect', () => {
   serverStatus.textContent = 'Server offline';
   serverStatus.className = 'badge badge--offline';
+  _waReady = false;
+  updateWaBanner('offline');
+  validateSendButton();
 });
 
 socket.on('auth:revoked', ({ message } = {}) => {
@@ -583,7 +669,14 @@ btnWaDisconnect.addEventListener('click', async () => {
 })();
 
 // ── WhatsApp events ───────────────────────────────────────────────────────────
+socket.on('wa:reconnecting', () => {
+  _waReady = false;
+  showWaState('reconnecting');
+  updateLayoutMode();
+});
+
 socket.on('wa:qr', (dataUrl) => {
+  _waReady = false;
   showWaState('waiting');
   waStatus.textContent = 'Scan the QR code with your phone.';
   // dataUrl is generated server-side by the qrcode library — not user input.
@@ -612,8 +705,14 @@ socket.on('wa:ready', ({ name, phone }) => {
 
 socket.on('wa:auth_failure', (msg) => {
   _waReady = false;
+  if (isBrowserLockMessage(msg)) {
+    showWaState('reconnecting');
+    qrContainer.innerHTML = '';
+    updateLayoutMode();
+    return;
+  }
   showWaState('error');
-  waErrorMsg.textContent = `Authentication failed: ${msg}`;
+  waErrorMsg.textContent = mapFriendlyWaError(msg);
   qrContainer.innerHTML = '';
   updateLayoutMode();
 });
@@ -622,11 +721,10 @@ socket.on('wa:disconnected', (reason) => {
   _waReady = false;
   if (reason === 'logged_out' || String(reason).toUpperCase() === 'LOGOUT') {
     showWaState('waiting');
-    waStatus.textContent = 'Scan the QR code with your phone.';
-    qrContainer.innerHTML = '<p class="placeholder">Waiting for QR code...</p>';
+    waStatus.textContent = 'סרקו את קוד ה-QR בטלפון.';
+    qrContainer.innerHTML = '<p class="placeholder">ממתין לקוד QR...</p>';
   } else {
-    showWaState('error');
-    waErrorMsg.textContent = `WhatsApp disconnected (${reason}).`;
+    showWaState('reconnecting');
     qrContainer.innerHTML = '';
   }
   lockStep(stepStatus);
@@ -1647,13 +1745,13 @@ function getDedupedChatIds() {
 function formatSelectionCounts() {
   if (deliveryMode === 'wa_groups') {
     const n = selectedGroupKeys.size;
-    return n === 0 ? 'Nothing selected' : `קבוצות: ${n}`;
+    return n === 0 ? 'לא נבחרו נמענים' : `קבוצות: ${n}`;
   }
   const enrollments = getEnrollmentCount();
-  if (enrollments === 0) return 'Nothing selected';
+  if (enrollments === 0) return 'לא נבחרו נמענים';
   const recipients = getUniqueRecipientCount();
-  let text = `Enrollments: ${enrollments}`;
-  if (recipients !== enrollments) text += ` · Unique recipients: ${recipients}`;
+  let text = `רישומים: ${enrollments}`;
+  if (recipients !== enrollments) text += ` · נמענים ייחודיים: ${recipients}`;
   return text;
 }
 
@@ -1711,7 +1809,7 @@ function renderGroupsList() {
         ${waBadge}
         <span class="group-badge">${clients.length}</span>
       </label>
-      <button class="btn-toggle" data-group="${esc(group)}" aria-expanded="false">Show</button>`;
+      <button class="btn-toggle" data-group="${esc(group)}" aria-expanded="false">הצג</button>`;
     block.appendChild(header);
 
     const contactsDiv = document.createElement('div');
@@ -1736,7 +1834,7 @@ function renderGroupsList() {
           <span class="group-badge">${phones.length}</span>
         </label>
         <button class="btn-toggle btn-toggle--client" data-clientid="${esc(clientId)}"
-                aria-expanded="false">Show</button>`;
+                aria-expanded="false">הצג</button>`;
       clientBlock.appendChild(clientHeader);
 
       const phonesDiv = document.createElement('div');
@@ -1756,7 +1854,7 @@ function renderGroupsList() {
                    data-group="${esc(group)}"
                    data-clientid="${esc(clientId)}" />
             <span class="contact-name">${esc(contact.client)}</span>
-            <span class="contact-phone contact-phone--missing">${esc(contact.unavailableReason || 'No phone')}</span>`;
+            <span class="contact-phone contact-phone--missing">${esc(contact.unavailableReason || 'אין טלפון')}</span>`;
         } else {
           row.innerHTML = `
             <input type="checkbox" class="contact-checkbox"
@@ -1778,7 +1876,7 @@ function renderGroupsList() {
         const expanded = btn.getAttribute('aria-expanded') === 'true';
         phonesDiv.classList.toggle('hidden', expanded);
         btn.setAttribute('aria-expanded', String(!expanded));
-        btn.textContent = expanded ? 'Show' : 'Hide';
+        btn.textContent = expanded ? 'הצג' : 'הסתר';
       });
 
       clientHeader.querySelector('.client-checkbox').addEventListener('change', (e) => {
@@ -1803,7 +1901,7 @@ function renderGroupsList() {
       const expanded = btn.getAttribute('aria-expanded') === 'true';
       contactsDiv.classList.toggle('hidden', expanded);
       btn.setAttribute('aria-expanded', String(!expanded));
-      btn.textContent = expanded ? 'Show' : 'Hide';
+      btn.textContent = expanded ? 'הצג' : 'הסתר';
     });
 
     // Group checkbox — individuals: cascade; wa_groups: catalog key only
@@ -1926,6 +2024,7 @@ function showTemplateError(msg) {
 }
 
 function applyTemplate(t) {
+  if (isTemplateInlineMode()) return;
   messageText.value = t.body;
   _selectedTemplateId = t.id;
   renderTemplates();
@@ -1933,27 +2032,205 @@ function applyTemplate(t) {
   messageText.focus();
 }
 
-function _makeChip(t) {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'template-chip'
-    + (t.urgent ? ' template-chip--urgent' : '')
-    + (t.id === _selectedTemplateId ? ' template-chip--selected' : '');
-  btn.dataset.id = t.id;
+function getTemplateById(id) {
+  return _templates.find((t) => t.id === id) || null;
+}
 
+const NEW_TEMPLATE_ID = '__new_template__';
+
+function isTemplateInlineMode() {
+  return !!editingTemplateId;
+}
+
+function syncTemplateSaveState() {
+  const hasName = !!String(editingTemplateNameDraft || '').trim();
+  const body = messageText.value.trim();
+  const hasBody = !!body;
+
+  if (!hasName || !hasBody) {
+    return;
+  }
+}
+
+function beginTemplateInlineMode() {
+  if (templateDraftBeforeInlineEdit === null) {
+    templateDraftBeforeInlineEdit = messageText.value;
+  }
+}
+
+function startCreateTemplate() {
+  beginTemplateInlineMode();
+  editingTemplateId = NEW_TEMPLATE_ID;
+  editingTemplateNameDraft = 'הודעה חדשה';
+  messageText.value = '';
+  validateSendButton();
+  showTemplateError('');
+  renderTemplates();
+  messageText.focus();
+}
+
+function startEditTemplate(id) {
+  const t = getTemplateById(id);
+  if (!t) return;
+  beginTemplateInlineMode();
+  editingTemplateId = id;
+  editingTemplateNameDraft = t.name || '';
+  messageText.value = t.body || '';
+  validateSendButton();
+  showTemplateError('');
+  renderTemplates();
+}
+
+function cancelInlineTemplateEdit() {
+  if (templateDraftBeforeInlineEdit !== null) {
+    messageText.value = templateDraftBeforeInlineEdit;
+    validateSendButton();
+  }
+  templateDraftBeforeInlineEdit = null;
+  editingTemplateId = null;
+  editingTemplateNameDraft = '';
+  renderTemplates();
+}
+
+async function updateTemplate(id, payload) {
+  const res = await fetch(`/api/templates/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Update failed');
+  _templates = data.templates || [];
+  renderTemplates();
+}
+
+async function confirmInlineTemplateSave() {
+  const name = String(editingTemplateNameDraft || '').trim();
+  const body = messageText.value.trim();
+  if (!name || !body) {
+    showTemplateError('יש למלא שם ותוכן לתבנית.');
+    return;
+  }
+  showTemplateError('');
+  try {
+    if (editingTemplateId === NEW_TEMPLATE_ID) {
+      const res  = await fetch('/api/templates', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ name, body, icon: '💬' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Save failed');
+      _templates = data.templates || [];
+      const created = data.template;
+      if (created?.id) _selectedTemplateId = created.id;
+    } else if (editingTemplateId) {
+      await updateTemplate(editingTemplateId, { name, body });
+      _selectedTemplateId = editingTemplateId;
+    }
+    templateDraftBeforeInlineEdit = null;
+    editingTemplateId = null;
+    editingTemplateNameDraft = '';
+    cancelInlineTemplateEdit();
+  } catch (err) {
+    showTemplateError(err.message);
+  }
+}
+
+function _makeChip(t) {
+  const row = document.createElement('div');
+  const editingThis = editingTemplateId === t.id;
+  const lockedOther = isTemplateInlineMode() && !editingThis;
+  row.className = 'template-chip'
+    + (t.urgent ? ' template-chip--urgent' : '')
+    + (t.id === _selectedTemplateId ? ' template-chip--selected' : '')
+    + (editingThis ? ' template-chip--editing' : '')
+    + (lockedOther ? ' template-chip--locked' : '');
+  row.dataset.id = t.id;
+
+  const main = document.createElement('button');
+  main.type = 'button';
+  main.className = 'template-chip-main';
+  main.disabled = lockedOther || t.id === NEW_TEMPLATE_ID;
   const icon = document.createElement('span');
   icon.className = 'template-chip-icon';
   icon.textContent = t.icon || '💬';
   icon.setAttribute('aria-hidden', 'true');
 
   const label = document.createElement('span');
-  label.textContent = t.name;
+  if (editingThis) {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'template-chip-name-input';
+    input.maxLength = 40;
+    input.value = editingTemplateNameDraft;
+    input.placeholder = 'שם תבנית';
+    input.addEventListener('click', (e) => e.stopPropagation());
+    input.addEventListener('input', () => {
+      editingTemplateNameDraft = input.value;
+      syncTemplateSaveState();
+    });
+    label.appendChild(input);
+    setTimeout(() => input.focus(), 0);
+  } else {
+    label.className = 'template-chip-label';
+    label.textContent = t.name;
+  }
 
-  btn.appendChild(icon);
-  btn.appendChild(label);
-  btn.title = t.name;
-  btn.addEventListener('click', () => applyTemplate(t));
-  return btn;
+  main.appendChild(icon);
+  main.appendChild(label);
+  main.title = lockedOther ? 'סיימו עריכה לפני מעבר לקיצור אחר' : t.name;
+  main.addEventListener('click', () => {
+    if (editingThis || lockedOther || t.id === NEW_TEMPLATE_ID) return;
+    applyTemplate(t);
+  });
+
+  const actions = document.createElement('div');
+  actions.className = 'template-chip-actions';
+
+  const edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = editingThis
+    ? 'template-icon-btn template-icon-btn--save'
+    : 'template-icon-btn template-icon-btn--edit';
+  edit.textContent = editingThis ? '✓' : '✎';
+  edit.title = editingThis ? 'שמירה' : 'עריכה';
+  edit.setAttribute('aria-label', edit.title);
+  edit.disabled = lockedOther;
+  edit.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (lockedOther) return;
+    if (editingThis) {
+      confirmInlineTemplateSave();
+      return;
+    }
+    startEditTemplate(t.id);
+  });
+
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = editingThis
+    ? 'template-icon-btn template-icon-btn--cancel'
+    : 'template-icon-btn template-icon-btn--delete';
+  del.textContent = '✕';
+  del.title = editingThis ? 'ביטול עריכה' : 'מחיקה';
+  del.setAttribute('aria-label', del.title);
+  del.disabled = lockedOther;
+  del.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (lockedOther) return;
+    if (editingThis) {
+      cancelInlineTemplateEdit();
+      return;
+    }
+    deleteTemplate(t.id);
+  });
+
+  actions.appendChild(edit);
+  actions.appendChild(del);
+  row.appendChild(main);
+  row.appendChild(actions);
+  return row;
 }
 
 function _renderChipGroup(container, labelText, items) {
@@ -1968,35 +2245,37 @@ function _renderChipGroup(container, labelText, items) {
   items.forEach((t) => container.appendChild(_makeChip(t)));
 }
 
-function renderTemplateManageList() {
-  templateManageList.innerHTML = '';
-  const custom = _templates.filter((t) => !isBuiltinTemplate(t));
-  if (custom.length === 0) return;
-
-  custom.forEach((t) => {
-    const row = document.createElement('div');
-    row.className = 'template-manage-row';
-    const label = (t.icon ? `${t.icon} ` : '') + t.name;
-    row.innerHTML = `<span>${esc(label)}</span>`;
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'row-action';
-    del.textContent = 'הסר';
-    del.addEventListener('click', () => deleteTemplate(t.id));
-    row.appendChild(del);
-    templateManageList.appendChild(row);
-  });
+function syncTemplateAddButtonState() {
+  if (!btnTemplateAdd) return;
+  // While editing/creating: keep + only as a cancel toggle for "new" mode.
+  // Block starting a new create while editing an existing template.
+  const editingExisting = isTemplateInlineMode() && editingTemplateId !== NEW_TEMPLATE_ID;
+  btnTemplateAdd.disabled = editingExisting;
+  btnTemplateAdd.title = editingExisting
+    ? 'סיימו עריכה לפני יצירת תבנית חדשה'
+    : 'תבנית חדשה';
 }
 
 function renderTemplates() {
   const urgent = _templates.filter((t) => t.urgent);
   const regular = _templates.filter((t) => !t.urgent);
+  const renderedRegular = [...regular];
+
+  if (editingTemplateId === NEW_TEMPLATE_ID) {
+    renderedRegular.unshift({
+      id: NEW_TEMPLATE_ID,
+      icon: '💬',
+      name: editingTemplateNameDraft || 'הודעה חדשה',
+      urgent: false,
+      isNewTemplate: true,
+    });
+  }
 
   _renderChipGroup(templateUrgent, 'דחוף', urgent);
-  _renderChipGroup(templateChips, 'עוד', regular);
+  _renderChipGroup(templateChips, 'עוד', renderedRegular);
 
   templateUrgent.classList.toggle('hidden', urgent.length === 0);
-  renderTemplateManageList();
+  syncTemplateAddButtonState();
 }
 
 async function loadTemplates() {
@@ -2009,33 +2288,6 @@ async function loadTemplates() {
   }
 }
 
-async function saveTemplate() {
-  const body = messageText.value.trim();
-  if (!body) {
-    showTemplateError('כתבו הודעה קודם, ואז שמרו.');
-    return;
-  }
-  const firstLine = body.split('\n')[0].replace(/^[\p{Emoji}\s]+/u, '').trim();
-  const name = firstLine.slice(0, 40) || 'הודעה שמורה';
-  btnTemplateSave.disabled = true;
-  showTemplateError('');
-  try {
-    const res  = await fetch('/api/templates', {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({ name, body, icon: '💬' }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Save failed');
-    _templates = data.templates || [];
-    renderTemplates();
-  } catch (err) {
-    showTemplateError(err.message);
-  } finally {
-    btnTemplateSave.disabled = false;
-  }
-}
-
 async function deleteTemplate(id) {
   if (!confirm('להסיר הודעה שמורה?')) return;
   showTemplateError('');
@@ -2045,18 +2297,21 @@ async function deleteTemplate(id) {
     if (!res.ok) throw new Error(data.error || 'Delete failed');
     _templates = data.templates || [];
     if (_selectedTemplateId === id) _selectedTemplateId = '';
+    if (editingTemplateId === id) cancelInlineTemplateEdit();
     renderTemplates();
   } catch (err) {
     showTemplateError(err.message);
   }
 }
 
-btnTemplateManage.addEventListener('click', () => {
-  const hidden = templateManage.classList.toggle('hidden');
-  btnTemplateManage.textContent = hidden ? 'ניהול' : 'סגור';
+btnTemplateAdd.addEventListener('click', () => {
+  if (editingTemplateId === NEW_TEMPLATE_ID) {
+    cancelInlineTemplateEdit();
+    return;
+  }
+  if (isTemplateInlineMode()) return;
+  startCreateTemplate();
 });
-
-btnTemplateSave.addEventListener('click', saveTemplate);
 
 loadTemplates();
 
@@ -2081,10 +2336,13 @@ function validateSendButton() {
     ? selectedGroupKeys.size > 0
     : getUniqueRecipientCount() > 0;
   const hasContent    = messageText.value.trim().length > 0 || mediaFile.files.length > 0;
-  btnSend.disabled    = !(hasRecipients && hasContent);
+  btnSend.disabled    = !(_waReady && hasRecipients && hasContent);
 }
 
-messageText.addEventListener('input', validateSendButton);
+messageText.addEventListener('input', () => {
+  validateSendButton();
+  if (isTemplateInlineMode()) syncTemplateSaveState();
+});
 
 mediaFile.addEventListener('change', () => {
   mediaPreview.innerHTML = '';
@@ -2154,7 +2412,7 @@ btnSend.addEventListener('click', async () => {
     const res = await fetch('/api/send', { method: 'POST', body: formData });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      let errHtml = `<p class="error-text">${esc(data.error || 'Failed to start send.')}</p>`;
+      let errHtml = `<p class="error-text">${esc(mapFriendlyWaError(data.error || 'לא ניתן להתחיל שליחה.'))}</p>`;
       if (data.details?.length) {
         errHtml += '<ul>' + data.details.map((d) =>
           `<li>${esc(d.sheetGroup || d.suggestedWaName || d.key)}: ${esc(d.reason)}</li>`
@@ -2164,7 +2422,7 @@ btnSend.addEventListener('click', async () => {
       btnSend.disabled = false;
     }
   } catch {
-    sendSummary.innerHTML = '<p class="error-text">Could not reach the server. Is it running?</p>';
+    sendSummary.innerHTML = `<p class="error-text">${esc(mapFriendlyWaError('could not reach server'))}</p>`;
     btnSend.disabled = false;
   }
 });
@@ -2197,12 +2455,12 @@ function makeStatusRow(chatId, name, status, error) {
 }
 
 function renderStatusBadge(status, error) {
-  // esc() the error message used as a tooltip title attribute (R2).
-  const title = error ? ` title="${esc(error)}"` : '';
-  if (status === 'pending') return `<span class="badge badge--pending">Pending</span>`;
-  if (status === 'sending') return `<span class="badge badge--sending">Sending…</span>`;
-  if (status === 'sent')    return `<span class="badge badge--sent">Sent ✓</span>`;
-  if (status === 'failed')  return `<span class="badge badge--failed"${title}>Failed ✗</span>`;
+  const friendly = error ? mapFriendlyWaError(error) : '';
+  const title = friendly ? ` title="${esc(friendly)}"` : '';
+  if (status === 'pending') return '<span class="badge badge--pending">ממתין</span>';
+  if (status === 'sending') return '<span class="badge badge--sending">שולח...</span>';
+  if (status === 'sent')    return '<span class="badge badge--sent">נשלח ✓</span>';
+  if (status === 'failed')  return `<span class="badge badge--failed"${title}>נכשל ✗</span>`;
   return '';
 }
 
@@ -2229,20 +2487,37 @@ socket.on('send:progress', ({ chatId, name, status, index, total, error }) => {
   }
 });
 
-socket.on('send:done', ({ total, sent, failed }) => {
+socket.on('send:aborted', ({ message } = {}) => {
+  sendSummary.innerHTML = `
+    <div class="summary-box">
+      <p class="warn-text">${esc(message || 'החיבור לוואטסאפ התנתק. המערכת מנסה להתחבר מחדש.')}</p>
+    </div>`;
+  btnSend.disabled = !_waReady;
+});
+
+socket.on('send:done', ({ total, sent, failed, aborted }) => {
   sendProgressFill.style.width = '100%';
   sendProgressLabel.textContent = `${total} / ${total}`;
 
+  if (aborted) {
+    sendSummary.innerHTML = `
+      <div class="summary-box">
+        <p class="warn-text">השליחה הופסקה — החיבור התנתק באמצע. נשלחו ${sent} מתוך ${total}.</p>
+      </div>`;
+    btnSend.disabled = !_waReady;
+    return;
+  }
+
   const failNote = failed > 0
-    ? ` &nbsp;·&nbsp; <span class="warn-text">${failed} failed</span>`
+    ? ` &nbsp;·&nbsp; <span class="warn-text">${failed} נכשלו</span>`
     : '';
   sendSummary.innerHTML = `
     <div class="summary-box">
-      <p>Done &nbsp;·&nbsp; <strong>${sent}</strong> sent${failNote}</p>
+      <p>הושלם &nbsp;·&nbsp; <strong>${sent}</strong> נשלחו${failNote}</p>
     </div>`;
 
   if (failedChatIds.length > 0) unlockStep(sendRetryFooter);
-  btnSend.disabled = false;
+  btnSend.disabled = !_waReady;
 });
 
 // ── Retry failed ──────────────────────────────────────────────────────────────

@@ -186,4 +186,28 @@ function remove(id) {
   return list;
 }
 
-module.exports = { getAll, add, remove };
+function update(id, { name, body, icon } = {}) {
+  const list = _ensureLoaded();
+  const idx = list.findIndex((t) => t.id === id);
+  if (idx < 0) throw new Error('Template not found.');
+
+  const nextName = String(name ?? list[idx].name ?? '').trim();
+  const nextBody = String(body ?? list[idx].body ?? '').trim();
+  if (!nextName) throw new Error('Template name is required.');
+  if (!nextBody) throw new Error('Template message is required.');
+
+  const nextIcon = (icon === undefined)
+    ? list[idx].icon
+    : (String(icon || '').trim() || '💬');
+
+  list[idx] = {
+    ...list[idx],
+    name: nextName,
+    body: nextBody,
+    icon: nextIcon,
+  };
+  _write(list);
+  return list[idx];
+}
+
+module.exports = { getAll, add, remove, update };

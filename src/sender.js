@@ -1,9 +1,11 @@
 const { MessageMedia } = require('whatsapp-web.js');
-const { getClient } = require('./whatsapp');
+const whatsapp = require('./whatsapp');
 
 /** Random delay in ms between MIN and MAX to reduce spam detection risk. */
 const DELAY_MIN_MS = 2000;
 const DELAY_MAX_MS = 5000;
+
+const STALE_ABORT_MSG = 'החיבור לוואטסאפ התנתק. המערכת מנסה להתחבר מחדש.';
 
 function randomDelay() {
   return new Promise((resolve) =>
@@ -39,8 +41,13 @@ function _emit(io, event, data) {
   broadcastTarget(io).emit(event, data);
 }
 
+function friendlySendError(err) {
+  if (whatsapp.isStaleSessionError(err)) return STALE_ABORT_MSG;
+  return err?.message || 'שגיאה לא ידועה';
+}
+
 async function sendCampaign({ chatIds, message, media, io, contacts }) {
-  const client = getClient();
+  const client = whatsapp.getClient();
   const uniqueChatIds = dedupeChatIds(chatIds);
   const nameMap = {};
   for (const c of contacts) {
@@ -49,15 +56,17 @@ async function sendCampaign({ chatIds, message, media, io, contacts }) {
 
   let sentCount = 0;
   let failedCount = 0;
+  let abortedStale = false;
 
   for (let i = 0; i < uniqueChatIds.length; i++) {
     const chatId = uniqueChatIds[i];
     const name = nameMap[chatId] || chatId;
 
-    // Emit "sending" state before attempt
     _emit(io, 'send:progress', { chatId, name, status: 'sending', index: i, total: uniqueChatIds.length });
 
     try {
+      if (!client) throw new Error(STALE_ABORT_MSG);
+
       if (media) {
         const mediaObj = new MessageMedia(media.mimetype, media.buffer.toString('base64'), media.filename);
         await client.sendMessage(chatId, mediaObj, { caption: message });
@@ -69,20 +78,35 @@ async function sendCampaign({ chatIds, message, media, io, contacts }) {
       _emit(io, 'send:progress', { chatId, name, status: 'sent', index: i, total: uniqueChatIds.length });
       console.log(`Sent [${i + 1}/${uniqueChatIds.length}] ${name}`);
     } catch (err) {
+      const error = friendlySendError(err);
       failedCount++;
-      const error = err.message || 'Unknown error';
-      _emit(io, 'send:progress', { chatId, name, status: 'failed', error, index: i, total: uniqueChatIds.length });
-      console.error(`Failed [${i + 1}/${uniqueChatIds.length}] ${name}:`, error);
+      _emit(io, 'send:progress', {
+        chatId, name, status: 'failed', error, index: i, total: uniqueChatIds.length,
+      });
+      console.error(`Failed [${i + 1}/${uniqueChatIds.length}] ${name}:`, err.message || error);
+
+      if (whatsapp.isStaleSessionError(err)) {
+        abortedStale = true;
+        _emit(io, 'send:aborted', { reason: 'stale_session', message: STALE_ABORT_MSG });
+        whatsapp.ensureReady(io).catch((e) => {
+          console.error('[sender] ensureReady after stale session failed:', e.message);
+        });
+        break;
+      }
     }
 
-    // Throttle delay between sends (skip after last recipient)
     if (i < uniqueChatIds.length - 1) {
       await randomDelay();
     }
   }
 
-  _emit(io, 'send:done', { total: uniqueChatIds.length, sent: sentCount, failed: failedCount });
-  console.log(`Campaign done — ${sentCount} sent, ${failedCount} failed`);
+  _emit(io, 'send:done', {
+    total: uniqueChatIds.length,
+    sent: sentCount,
+    failed: failedCount,
+    aborted: abortedStale,
+  });
+  console.log(`Campaign done — ${sentCount} sent, ${failedCount} failed${abortedStale ? ' (aborted: stale session)' : ''}`);
 }
 
-module.exports = { sendCampaign, dedupeChatIds };
+module.exports = { sendCampaign, dedupeChatIds, STALE_ABORT_MSG };

@@ -7,8 +7,11 @@ const fs = require('fs');
 function createFakeTimers() {
   const originalSetTimeout = global.setTimeout;
   const originalClearTimeout = global.clearTimeout;
+  const originalSetInterval = global.setInterval;
+  const originalClearInterval = global.clearInterval;
   let idSeq = 1;
   const timers = new Map();
+  const intervals = new Map();
 
   global.setTimeout = (fn, ms = 0) => {
     const id = idSeq++;
@@ -21,9 +24,31 @@ function createFakeTimers() {
     if (t) t.cleared = true;
   };
 
+  global.setInterval = (fn, ms = 0) => {
+    const id = idSeq++;
+    intervals.set(id, { id, fn, ms, cleared: false });
+    return id;
+  };
+
+  global.clearInterval = (id) => {
+    const t = intervals.get(id);
+    if (t) t.cleared = true;
+  };
+
   function runByDelay(ms) {
     const runnable = [...timers.values()].filter((t) => !t.cleared && t.ms === ms);
     runnable.forEach((t) => {
+      t.cleared = true;
+      t.fn();
+    });
+    [...intervals.values()].filter((t) => !t.cleared && t.ms === ms).forEach((t) => {
+      t.fn();
+    });
+  }
+
+  function flushAll() {
+    const pending = [...timers.values()].filter((t) => !t.cleared);
+    pending.forEach((t) => {
       t.cleared = true;
       t.fn();
     });
@@ -32,9 +57,11 @@ function createFakeTimers() {
   function restore() {
     global.setTimeout = originalSetTimeout;
     global.clearTimeout = originalClearTimeout;
+    global.setInterval = originalSetInterval;
+    global.clearInterval = originalClearInterval;
   }
 
-  return { runByDelay, restore };
+  return { runByDelay, flushAll, restore };
 }
 
 function flushMicrotasks() {
@@ -42,6 +69,9 @@ function flushMicrotasks() {
 }
 
 function loadWhatsappWithMocks() {
+  process.env.WA_STOP_SETTLE_MS = '50';
+  process.env.WA_SKIP_ORPHAN_KILL = '1';
+
   const srcDir = path.join(__dirname, '..', 'src');
   const whatsappPath = require.resolve(path.join(srcDir, 'whatsapp.js'));
   const waWebPath = require.resolve('whatsapp-web.js', { paths: [srcDir] });
@@ -52,9 +82,12 @@ function loadWhatsappWithMocks() {
     constructor() {
       super();
       this.info = { pushname: 'Tester', wid: { user: '972501234567' } };
+      this.pupPage = { isClosed: () => false };
+      this.pupBrowser = { close: async () => {} };
     }
     async initialize() { return undefined; }
     async destroy() { return undefined; }
+    async getState() { return 'CONNECTED'; }
   }
 
   require.cache[waWebPath] = {
@@ -96,29 +129,40 @@ describe('whatsapp lifecycle watchdogs', () => {
   afterEach(() => {
     timers.restore();
     fs.promises.rm = originalRm;
+    delete process.env.WA_STOP_SETTLE_MS;
+    delete process.env.WA_SKIP_ORPHAN_KILL;
   });
 
-  test('restarts client when stuck after authenticated', async () => {
+  test('restarts client when stuck after authenticated WITHOUT wiping session', async () => {
     const { mod, instances } = loadWhatsappWithMocks();
     const io = { events: [], emit(event, payload) { this.events.push({ event, payload }); } };
+    const rmCalls = [];
+    const originalRm = fs.promises.rm;
+    fs.promises.rm = async (target, opts) => {
+      rmCalls.push({ target: String(target), opts });
+    };
 
-    mod.init(io);
-    assert.equal(instances.length, 1);
+    try {
+      mod.init(io);
+      assert.equal(instances.length, 1);
 
-    instances[0].emit('authenticated');
-    timers.runByDelay(60_000);
-    await flushMicrotasks();
-    timers.runByDelay(800);
-    await flushMicrotasks();
+      instances[0].emit('authenticated');
+      timers.runByDelay(60_000);
+      for (let i = 0; i < 20; i++) {
+        await flushMicrotasks();
+        timers.flushAll();
+      }
 
-    assert.ok(io.events.some((e) => e.event === 'wa:authenticated'));
-    assert.ok(
-      io.events.some(
-        (e) => e.event === 'wa:auth_failure'
-          && String(e.payload).includes('taking too long to load')
-      )
-    );
-    assert.equal(instances.length, 2);
+      assert.ok(io.events.some((e) => e.event === 'wa:authenticated'));
+      assert.ok(io.events.some((e) => e.event === 'wa:reconnecting'));
+      assert.ok(instances.length >= 2);
+      const wiped = rmCalls.some((c) =>
+        String(c.target).includes('session') && c.opts?.recursive
+      );
+      assert.equal(wiped, false, 'authenticated hang must not wipe LocalAuth session');
+    } finally {
+      fs.promises.rm = originalRm;
+    }
   });
 
   test('does not restart when ready arrives before watchdog', async () => {
@@ -147,7 +191,7 @@ describe('whatsapp lifecycle watchdogs', () => {
     assert.ok(
       io.events.some(
         (e) => e.event === 'wa:auth_failure'
-          && String(e.payload).includes('did not respond')
+          && String(e.payload).includes('נדרש לסרוק QR')
       )
     );
   });

@@ -26,7 +26,7 @@ function shouldRefreshWaStatusBeforeRender({ waReady, catalogLength }) {
   return !!waReady && catalogLength > 0;
 }
 
-const api = {
+const waGroupUiSyncApi = {
   catalogEntryForSheetGroup,
   matchStatusForEntry,
   pruneStatusMapForCatalog,
@@ -35,7 +35,7 @@ const api = {
 };
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = api;
+  module.exports = waGroupUiSyncApi;
 } else if (typeof window !== 'undefined') {
-  window.WaGroupUiSync = api;
+  window.WaGroupUiSync = waGroupUiSyncApi;
 }

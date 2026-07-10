@@ -61,6 +61,10 @@
     <a class="btn btn--google btn--sm" href="/api/google/auth/login">Reconnect Google</a>
   </div>
 
+  <div id="wa-status-banner" class="wa-status-banner wa-status-banner--offline hidden" role="status" aria-live="polite">
+    <span id="wa-status-banner-text">מתחבר לוואטסאפ...</span>
+  </div>
+
   <!-- WhatsApp QR / errors (below header, not in campaign area) -->
   <div id="header-wa-setup" class="header-setup-strip hidden">
     <div id="wa-state-waiting">
@@ -114,12 +118,12 @@
   </div>
 
   <main>
-    <div id="campaign-workspace" class="campaign-workspace">
+    <div id="campaign-workspace" class="campaign-workspace" dir="rtl" lang="he">
       <div class="campaign-grid">
         <section id="step-recipients" class="step campaign-panel hidden">
           <div class="campaign-panel-header">
-            <h2>Recipients</h2>
-            <span id="selected-count" class="selected-count">Nothing selected</span>
+            <h2>נמענים</h2>
+            <span id="selected-count" class="selected-count">לא נבחרו נמענים</span>
           </div>
 
           <details id="wa-groups-setup" class="wa-groups-setup hidden">
@@ -150,8 +154,8 @@
               <div id="day-filter-chips" class="day-filter__chips"></div>
             </div>
             <div class="toolbar-actions">
-              <button id="btn-select-all" class="btn btn--secondary btn--sm" type="button">Select all</button>
-              <button id="btn-clear-all" class="btn btn--secondary btn--sm" type="button">Clear</button>
+              <button id="btn-select-all" class="btn btn--secondary btn--sm" type="button">בחר הכל</button>
+              <button id="btn-clear-all" class="btn btn--secondary btn--sm" type="button">נקה</button>
             </div>
           </div>
           <div id="groups-list" class="groups-list-scroll"></div>
@@ -159,36 +163,32 @@
 
         <section id="step-compose" class="step campaign-panel hidden">
           <div class="campaign-panel-header">
-            <h2>Message</h2>
+            <h2>הודעה</h2>
             <span id="compose-recipient-count" class="selected-count"></span>
           </div>
           <div class="compose-body">
             <div class="compose-workspace">
-              <div class="compose-message-primary">
-                <label for="message-text" class="compose-message-label">הודעה</label>
-                <textarea id="message-text" class="compose-message-input" rows="10" placeholder="כתבו את ההודעה כאן, או בחרו קיצור מימין…"></textarea>
-                <div id="media-preview" class="compose-media-preview"></div>
-                <div class="compose-footer">
-                  <label for="media-file" class="compose-attach-label">📎 Flyer</label>
-                  <input type="file" id="media-file" accept="image/*,.pdf" />
-                  <button id="btn-send" class="btn btn--primary btn--send" type="button" disabled>
-                    Send to <span id="btn-send-count">0</span>
-                  </button>
-                </div>
-              </div>
-              <aside class="compose-templates-side" aria-label="Message shortcuts">
+              <aside class="compose-templates-side" aria-label="קיצורי הודעה">
                 <div class="compose-templates-header">
                   <span class="compose-templates-title">קיצורים</span>
-                  <button id="btn-template-manage" class="row-action" type="button">ניהול</button>
+                  <button id="btn-template-add" class="template-icon-btn template-icon-btn--add" type="button" aria-label="יצירת תבנית חדשה" title="תבנית חדשה">＋</button>
                 </div>
                 <div id="template-urgent" class="template-group"></div>
                 <div id="template-chips" class="template-group"></div>
-                <div id="template-manage" class="template-manage hidden">
-                  <button id="btn-template-save" class="row-action" type="button">שמור הודעה נוכחית</button>
-                  <div id="template-manage-list"></div>
-                </div>
                 <p id="template-error" class="error-text hidden"></p>
               </aside>
+              <div class="compose-message-primary">
+                <label for="message-text" class="compose-message-label">הודעה</label>
+                <textarea id="message-text" class="compose-message-input" rows="10" placeholder="כתבו את ההודעה כאן, או בחרו קיצור מימין…" dir="rtl"></textarea>
+                <div id="media-preview" class="compose-media-preview"></div>
+                <div class="compose-footer">
+                  <label for="media-file" class="compose-attach-label">📎 קובץ מצורף</label>
+                  <input type="file" id="media-file" accept="image/*,.pdf" />
+                  <button id="btn-send" class="btn btn--primary btn--send" type="button" disabled>
+                    שלח ל-<span id="btn-send-count">0</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </section>

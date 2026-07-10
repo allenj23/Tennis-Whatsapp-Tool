@@ -128,9 +128,9 @@ app.get('/api/group-catalog', (req, res) => {
 });
 
 app.get('/api/wa-groups/status', async (req, res) => {
-  const { state } = whatsapp.getStatus();
-  if (state !== 'ready') {
-    return res.status(400).json({ error: 'WhatsApp is not connected.' });
+  const ready = await whatsapp.ensureReady(io);
+  if (!ready.ok) {
+    return res.status(503).json({ error: ready.error || whatsapp.MSG_NOT_READY });
   }
 
   try {
@@ -139,17 +139,23 @@ app.get('/api/wa-groups/status', async (req, res) => {
     const entries = await waGroups.matchCatalogToWaGroups(catalog, waGroupList);
     res.json({ entries, waGroupCount: waGroupList.length });
   } catch (err) {
+    if (whatsapp.isStaleSessionError(err)) {
+      console.warn('[wa-groups] status: connection stale — reconnecting');
+      whatsapp.ensureReady(io).catch(() => {});
+      return res.status(503).json({ error: whatsapp.MSG_RECONNECTING });
+    }
     console.error('[wa-groups] status:', err.message);
     res.status(500).json({ error: err.message });
   }
 });
 
 app.get('/api/wa-groups/audit', async (req, res) => {
-  const { state, info } = whatsapp.getStatus();
-  if (state !== 'ready') {
-    return res.status(400).json({ error: 'WhatsApp is not connected.' });
+  const ready = await whatsapp.ensureReady(io);
+  if (!ready.ok) {
+    return res.status(503).json({ error: ready.error || whatsapp.MSG_NOT_READY });
   }
 
+  const { info } = whatsapp.getStatus();
   const key = String(req.query.key || '').trim();
   if (!key) {
     return res.status(400).json({ error: 'Missing group key.' });
@@ -172,6 +178,11 @@ app.get('/api/wa-groups/audit', async (req, res) => {
     }
     if (err.code === 'not_matched') {
       return res.status(400).json({ error: err.message });
+    }
+    if (whatsapp.isStaleSessionError(err)) {
+      console.warn('[wa-groups] audit: connection stale — reconnecting');
+      whatsapp.ensureReady(io).catch(() => {});
+      return res.status(503).json({ error: whatsapp.MSG_RECONNECTING });
     }
     console.error('[wa-groups] audit:', err.message);
     res.status(500).json({ error: err.message });
@@ -302,6 +313,15 @@ app.delete('/api/templates/:id', (req, res) => {
   }
 });
 
+app.put('/api/templates/:id', (req, res) => {
+  try {
+    const template = templates.update(req.params.id, req.body || {});
+    res.json({ ok: true, template, templates: templates.getAll() });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 app.post('/api/sync', (req, res) => {
   if (!sources.isConfigured()) {
     return res.status(400).json({ error: 'Google Sheets is not configured.' });
@@ -315,9 +335,9 @@ app.post('/api/send', upload.single('media'), async (req, res) => {
     return res.status(409).json({ error: 'A send is already in progress.' });
   }
 
-  const { state } = whatsapp.getStatus();
-  if (state !== 'ready') {
-    return res.status(400).json({ error: 'WhatsApp is not connected.' });
+  const ready = await whatsapp.ensureReady(io);
+  if (!ready.ok) {
+    return res.status(503).json({ error: ready.error || whatsapp.MSG_NOT_READY });
   }
 
   const message = (req.body.message || '').trim();
@@ -423,8 +443,18 @@ io.on('connection', async (socket) => {
   }
 
   const { state, info } = whatsapp.getStatus();
-  if (state === 'ready')                 socket.emit('wa:ready', info);
-  else if (state === 'authenticating') {
+  if (state === 'ready') {
+    const healthy = await whatsapp.isClientHealthy();
+    if (healthy) socket.emit('wa:ready', info);
+    else {
+      socket.emit('wa:reconnecting', { reason: 'socket_connect' });
+      whatsapp.ensureReady(io).catch((err) => {
+        console.error('[whatsapp] ensureReady on socket connect failed:', err.message);
+      });
+    }
+  } else if (state === 'reconnecting') {
+    socket.emit('wa:reconnecting', { reason: 'in_progress' });
+  } else if (state === 'authenticating') {
     const lastQr = whatsapp.getLastQr();
     if (lastQr) socket.emit('wa:qr', lastQr);
     else socket.emit('wa:authenticated');
@@ -463,14 +493,38 @@ whatsapp.init(io);
 
 process.on('unhandledRejection', (reason) => {
   if (whatsapp.isSessionLockError(reason)) {
-    console.warn('[whatsapp] Session folder locked during logout — recovering...');
-    whatsapp.recover(io).catch((err) => {
-      console.error('[whatsapp] Recovery failed:', err.message);
+    console.warn('[whatsapp] Browser/session lock in unhandled rejection — soft restarting...');
+    whatsapp.softRestart(io, 'unhandled_lock').catch((err) => {
+      console.error('[whatsapp] Soft restart after lock failed:', err.message);
+    });
+    return;
+  }
+  if (whatsapp.isStaleSessionError(reason)) {
+    console.warn('[whatsapp] Stale session detected in unhandled rejection — soft restarting...');
+    whatsapp.softRestart(io, 'unhandled_rejection').catch((err) => {
+      console.error('[whatsapp] Soft restart failed:', err.message);
     });
     return;
   }
   console.error('Unhandled rejection:', reason);
 });
+
+let _shuttingDown = false;
+async function gracefulShutdown(signal) {
+  if (_shuttingDown) return;
+  _shuttingDown = true;
+  console.log(`[server] ${signal} — shutting down WhatsApp client...`);
+  try {
+    await whatsapp.shutdown();
+  } catch (err) {
+    console.warn('[server] WhatsApp shutdown:', err.message);
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 
 const HOST = process.env.HOST || '0.0.0.0';
 
