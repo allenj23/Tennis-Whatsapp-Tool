@@ -103,10 +103,11 @@ describe('sender.sendCampaign — text messages (expected PASS)', () => {
 
     await sendCampaign({ chatIds: ids, message: 'Hi', media: null, io, contacts });
 
-    // Each recipient: one 'sending' + one 'sent'
+    // Each recipient: sending → confirming → sent
     for (const id of ids) {
       const p = io.progressFor(id);
-      assert.deepEqual(p.map((e) => e.payload.status), ['sending', 'sent']);
+      assert.deepEqual(p.map((e) => e.payload.status), ['sending', 'confirming', 'sent']);
+      assert.equal(p.at(-1).payload.ack, 1);
     }
     const done = io.byType('send:done');
     assert.equal(done.length, 1);
@@ -154,9 +155,9 @@ describe('sender.sendCampaign — failure handling (expected PASS)', () => {
 
     await sendCampaign({ chatIds: ids, message: 'Hi', media: null, io, contacts });
 
-    assert.deepEqual(io.progressFor(ids[0]).map((e) => e.payload.status), ['sending', 'sent']);
-    assert.deepEqual(io.progressFor(ids[1]).map((e) => e.payload.status), ['sending', 'failed']);
-    assert.deepEqual(io.progressFor(ids[2]).map((e) => e.payload.status), ['sending', 'sent']);
+    assert.deepEqual(io.progressFor(ids[0]).map((e) => e.payload.status), ['sending', 'confirming', 'sent']);
+    assert.deepEqual(io.progressFor(ids[1]).map((e) => e.payload.status), ['sending', 'confirming', 'failed']);
+    assert.deepEqual(io.progressFor(ids[2]).map((e) => e.payload.status), ['sending', 'confirming', 'sent']);
 
     const failEvent = io.progressFor(ids[1]).find((e) => e.payload.status === 'failed');
     assert.match(failEvent.payload.error, /send failed/);

@@ -2521,21 +2521,25 @@ function renderStatusErrorDetail(status, error) {
   return `<span class="status-error-detail">${esc(friendly)}</span>`;
 }
 
-function renderStatusBadge(status, error) {
+function renderStatusBadge(status, error, ack) {
   const friendly = error ? mapFriendlyWaError(error) : '';
   const title = friendly ? ` title="${esc(friendly)}"` : '';
   if (status === 'pending') return '<span class="badge badge--pending">ממתין</span>';
   if (status === 'sending') return '<span class="badge badge--sending">שולח...</span>';
-  if (status === 'sent')    return '<span class="badge badge--sent">נשלח ✓</span>';
+  if (status === 'confirming') return '<span class="badge badge--sending">מאשר מול וואטסאפ...</span>';
+  if (status === 'sent') {
+    const ackNote = ack >= 2 ? ' (הגיע למכשיר)' : ' (אושר בשרת)';
+    return `<span class="badge badge--sent" title="ack=${esc(String(ack ?? ''))}">נשלח ✓${ackNote}</span>`;
+  }
   if (status === 'failed')  return `<span class="badge badge--failed"${title}>נכשל ✗</span>`;
   return '';
 }
 
-function updateStatusRow(chatId, status, error) {
+function updateStatusRow(chatId, status, error, ack) {
   const row = sendProgress.querySelector(`.status-row[data-chatid="${chatId}"]`);
   if (!row) return;
   const badge = row.querySelector('.badge');
-  const newBadge = renderStatusBadge(status, error);
+  const newBadge = renderStatusBadge(status, error, ack);
   if (badge) badge.outerHTML = newBadge;
   else row.insertAdjacentHTML('beforeend', newBadge);
 
@@ -2546,8 +2550,8 @@ function updateStatusRow(chatId, status, error) {
 
 // ── Socket: live send progress ────────────────────────────────────────────────
 
-socket.on('send:progress', ({ chatId, name, status, index, total, error }) => {
-  updateStatusRow(chatId, status, error);
+socket.on('send:progress', ({ chatId, name, status, index, total, error, ack }) => {
+  updateStatusRow(chatId, status, error, ack);
 
   if (status === 'sent' || status === 'failed') {
     if (status === 'failed') failedChatIds.push(chatId);

@@ -90,23 +90,33 @@ function loadSenderWithMocks() {
 }
 
 /** A fake WhatsApp client that records sends and can be told which chatIds fail. */
-function makeFakeClient({ failChatIds = [], failError = null, hangChatIds = [], resolveWithoutId = false } = {}) {
+function makeFakeClient({ failChatIds = [], failError = null, hangChatIds = [], resolveWithoutId = false, ack = 1 } = {}) {
   const failSet = new Set(failChatIds);
   const hangSet = new Set(hangChatIds);
   const sent = [];
+  const listeners = new Map();
   return {
     sent,
+    on(event, fn) {
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event).add(fn);
+    },
+    off(event, fn) {
+      listeners.get(event)?.delete(fn);
+    },
+    removeListener(event, fn) {
+      listeners.get(event)?.delete(fn);
+    },
     async sendMessage(chatId, content, options) {
       sent.push({ chatId, content, options });
       if (failSet.has(chatId)) {
         throw failError || new Error(`send failed for ${chatId}`);
       }
       if (hangSet.has(chatId)) {
-        // Never resolves — exercises SEND_ACK_TIMEOUT when waitUntilMsgSent is used.
         await new Promise(() => {});
       }
       if (resolveWithoutId) return {};
-      return { id: { _serialized: `${chatId}_msg` } };
+      return { id: { _serialized: `${chatId}_msg` }, ack };
     },
   };
 }
