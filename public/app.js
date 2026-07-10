@@ -2571,10 +2571,18 @@ socket.on('send:done', ({ total, sent, failed, aborted }) => {
   sendProgressLabel.textContent = `${total} / ${total}`;
 
   if (aborted) {
-    sendSummary.innerHTML = `
-      <div class="summary-box">
-        <p class="warn-text">השליחה הופסקה — החיבור התנתק באמצע. נשלחו ${sent} מתוך ${total}.</p>
-      </div>`;
+    // Keep send:aborted detail if already shown; otherwise fall back.
+    if (!sendSummary.querySelector('.warn-text')) {
+      sendSummary.innerHTML = `
+        <div class="summary-box">
+          <p class="warn-text">השליחה הופסקה — החיבור לוואטסאפ לא אושר. נשלחו ${sent} מתוך ${total}. בדקו בוואטסאפ ואז שלחו שוב את שנכשלו.</p>
+        </div>`;
+    } else {
+      sendSummary.querySelector('.summary-box')?.insertAdjacentHTML(
+        'beforeend',
+        `<p class="status-text">נשלחו ${sent} מתוך ${total} לפני העצירה.</p>`
+      );
+    }
     btnSend.disabled = !_waReady;
     return;
   }
