@@ -949,6 +949,42 @@ input[type="file"] {
   direction: rtl;
 }
 
+.coach-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  direction: rtl;
+  flex-shrink: 0;
+}
+
+.coach-filter.hidden {
+  display: none;
+}
+
+.coach-filter__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #666;
+  flex-shrink: 0;
+}
+
+.coach-filter__select {
+  min-width: 140px;
+  max-width: 220px;
+  padding: 4px 8px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 13px;
+  color: #333;
+  direction: rtl;
+}
+
+.coach-filter__select:focus {
+  outline: none;
+  border-color: #25d366;
+}
+
 .day-filter {
   display: flex;
   align-items: center;

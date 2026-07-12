@@ -92,6 +92,8 @@ const btnWaAuditClose       = document.getElementById('wa-audit-close');
 const deliveryModeRadios    = document.querySelectorAll('input[name="delivery-mode"]');
 const btnSelectAll          = document.getElementById('btn-select-all');
 const btnClearAll      = document.getElementById('btn-clear-all');
+const coachFilter        = document.getElementById('coach-filter');
+const coachFilterSelect  = document.getElementById('coach-filter-select');
 const dayFilter        = document.getElementById('day-filter');
 const dayFilterChips   = document.getElementById('day-filter-chips');
 const stepCompose      = document.getElementById('step-compose');
@@ -141,6 +143,7 @@ let editingTemplateNameDraft = '';
 let templateDraftBeforeInlineEdit = null;
 let _waReady            = false;
 let activeDayFilter     = new Set();
+let activeCoachFilter   = ''; // '' = all coaches
 
 const DAY_CHIP_DEFS = [
   { token: 'today', label: 'היום' },
@@ -861,6 +864,7 @@ function applyContacts(contacts, groups, groupCatalog = []) {
   if (waGroupsSetup) {
     waGroupsSetup.classList.toggle('hidden', allGroupCatalog.length === 0);
   }
+  updateCoachFilterUi();
   updateDayFilterUi();
 }
 
@@ -885,6 +889,29 @@ function groupPassesDayFilter(group) {
     .some((c) => (c.trainingDays || []).some((d) => filter.has(d)));
 }
 
+function getCoachForGroup(group) {
+  const entry = getCatalogForSheetGroup(group);
+  return String(entry?.coach || '').trim();
+}
+
+function listCoaches() {
+  const set = new Set();
+  for (const entry of allGroupCatalog) {
+    const coach = String(entry?.coach || '').trim();
+    if (coach) set.add(coach);
+  }
+  return [...set].sort((a, b) => a.localeCompare(b, 'he'));
+}
+
+function groupPassesCoachFilter(group) {
+  if (!activeCoachFilter) return true;
+  return getCoachForGroup(group) === activeCoachFilter;
+}
+
+function groupPassesFilters(group) {
+  return groupPassesDayFilter(group) && groupPassesCoachFilter(group);
+}
+
 function getGroupTrainingDays(group) {
   const days = new Set();
   allContacts.filter((c) => c.group === group).forEach((c) => {
@@ -895,6 +922,50 @@ function getGroupTrainingDays(group) {
 
 function formatGroupDays(days) {
   return days.map((d) => DAY_LABELS_HE[d] || '').filter(Boolean).join(', ');
+}
+
+function updateCoachFilterUi() {
+  if (!coachFilter || !coachFilterSelect) return;
+  const coaches = listCoaches();
+  const show = coaches.length > 0;
+  coachFilter.classList.toggle('hidden', !show);
+  if (!show) {
+    activeCoachFilter = '';
+    coachFilterSelect.replaceChildren();
+    const allOpt = document.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = 'כל המאמנים';
+    coachFilterSelect.appendChild(allOpt);
+    return;
+  }
+
+  const previous = activeCoachFilter;
+  coachFilterSelect.replaceChildren();
+  const allOpt = document.createElement('option');
+  allOpt.value = '';
+  allOpt.textContent = 'כל המאמנים';
+  coachFilterSelect.appendChild(allOpt);
+  for (const coach of coaches) {
+    const opt = document.createElement('option');
+    opt.value = coach;
+    opt.textContent = coach;
+    coachFilterSelect.appendChild(opt);
+  }
+
+  if (previous && coaches.includes(previous)) {
+    activeCoachFilter = previous;
+    coachFilterSelect.value = previous;
+  } else {
+    activeCoachFilter = '';
+    coachFilterSelect.value = '';
+  }
+}
+
+if (coachFilterSelect) {
+  coachFilterSelect.addEventListener('change', () => {
+    activeCoachFilter = coachFilterSelect.value || '';
+    applyGroupFilters();
+  });
 }
 
 function updateDayFilterUi() {
@@ -916,7 +987,7 @@ function updateDayFilterUi() {
         if (activeDayFilter.has(token)) activeDayFilter.delete(token);
         else activeDayFilter.add(token);
         syncDayChipStyles();
-        applyDayFilter();
+        applyGroupFilters();
       });
       dayFilterChips.appendChild(btn);
     });
@@ -932,11 +1003,11 @@ function syncDayChipStyles() {
   });
 }
 
-function applyDayFilter() {
+function applyGroupFilters() {
   if (!groupsList) return;
   groupsList.querySelectorAll('.group-block').forEach((block) => {
     const group = block.dataset.group;
-    block.classList.toggle('hidden', !groupPassesDayFilter(group));
+    block.classList.toggle('hidden', !groupPassesFilters(group));
   });
 }
 
@@ -1936,7 +2007,7 @@ function renderGroupsList() {
     });
 
     block.appendChild(contactsDiv);
-    block.classList.toggle('hidden', !groupPassesDayFilter(group));
+    block.classList.toggle('hidden', !groupPassesFilters(group));
     groupsList.appendChild(block);
 
     // Group toggle
@@ -1975,8 +2046,9 @@ function renderGroupsList() {
     });
   });
 
+  updateCoachFilterUi();
   updateDayFilterUi();
-  applyDayFilter();
+  applyGroupFilters();
   applyDeliveryModeUi();
   if (deliveryMode === 'wa_groups') syncWaGroupCheckboxesFromSelection();
   else syncIndividualCheckboxesFromSelection();
@@ -2032,7 +2104,7 @@ function updateSelectionUI() {
 btnSelectAll.addEventListener('click', () => {
   if (deliveryMode === 'wa_groups') {
     allGroups.forEach((group) => {
-      if (!groupPassesDayFilter(group)) return;
+      if (!groupPassesFilters(group)) return;
       if (getGroupMatchStatus(group) !== 'matched') return;
       const entry = getCatalogForSheetGroup(group);
       if (entry) selectedGroupKeys.add(entry.key);
@@ -2043,7 +2115,7 @@ btnSelectAll.addEventListener('click', () => {
   }
 
   allContacts
-    .filter((c) => isSelectableContact(c) && groupPassesDayFilter(c.group))
+    .filter((c) => isSelectableContact(c) && groupPassesFilters(c.group))
     .forEach((c) => selectedKeys.add(selectionKey(c.clientId, c.chatId)));
   groupsList.querySelectorAll('.group-block:not(.hidden) .contact-checkbox:not(:disabled)').forEach((cb) => {
     cb.checked = true;
